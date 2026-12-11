@@ -113,7 +113,7 @@ fn lights(ui: &mut Ui, core: &mut Core) {
         let r = ui.horizontal(|ui| {
             ui.set_min_height(30.0);
             flip = theme::switch(ui, &name, on).clicked();
-            ui.label(RichText::new(place).size(11.5).color(theme::DIM));
+            ui.label(RichText::new(place).size(11.5).color(theme::pal().dim));
         });
         (flip, r.response.hovered())
     };
@@ -193,7 +193,7 @@ fn sessions(ui: &mut Ui, core: &mut Core, room: f32) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{} {n}", state.label())).size(12.0).color(state_color(state)));
-                ui.label(RichText::new(state.light_behaviour()).size(11.5).color(theme::DIM));
+                ui.label(RichText::new(state.light_behaviour()).size(11.5).color(theme::pal().dim));
             });
             let rows: Vec<usize> = (0..core.sessions.len()).filter(|i| core.sessions[*i].state == state).collect();
             for i in rows {
@@ -211,7 +211,7 @@ fn sessions(ui: &mut Ui, core: &mut Core, room: f32) {
                 row.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     ui.add(egui::Label::new(title).truncate());
-                    ui.add(egui::Label::new(RichText::new(format!("{project}  ·  {age}")).size(11.5).color(theme::DIM)).truncate());
+                    ui.add(egui::Label::new(RichText::new(format!("{project}  ·  {age}")).size(11.5).color(theme::pal().dim)).truncate());
                 });
                 if resp.hovered() {
                     hovered = Some(i);
@@ -470,6 +470,18 @@ fn settings(ui: &mut Ui, core: &mut Core) {
         }
     });
     resync |= ui.checkbox(&mut s.demo, "Show made-up sessions").on_hover_text("For screenshots and screen sharing").changed();
+    ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
+        ui.label("Look");
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for look in crate::settings::Look::ALL {
+            if theme::pill(ui, look.label(), s.look == look).clicked() && s.look != look {
+                s.look = look;
+                theme::install(ui.ctx(), look);
+                changed = true;
+            }
+        }
+    });
     ui.horizontal(|ui| {
         ui.set_min_height(28.0);
         ui.label("Picture");

@@ -144,6 +144,9 @@ fn round_corners(path: &std::path::Path) -> Result<()> {
 fn with_ui(args: &HashMap<String, String>, dev: wgpu::Device, queue: wgpu::Queue, size: [u32; 2]) -> Result<()> {
     let num = |k: &str| args.get(k).and_then(|v| v.parse::<f32>().ok());
     let mut settings = Settings { demo: true, mode: crate::core::Mode::Free, ..Default::default() };
+    if let Some(k) = args.get("theme") {
+        settings.look = *crate::settings::Look::ALL.iter().find(|l| l.label().eq_ignore_ascii_case(k)).context("unknown theme")?;
+    }
     if args.contains_key("first") {
         settings.mode = crate::core::Mode::First;
     }
@@ -213,11 +216,13 @@ fn with_ui(args: &HashMap<String, String>, dev: wgpu::Device, queue: wgpu::Queue
         if let Some((feet, look)) = pose {
             core.pose(feet, look, num("glasses").unwrap_or(0.0));
         }
+        // --hold-for N keeps the key down for the last N frames, to catch a hold part way.
+        let held = num("hold-for").map_or(20..30, |n| frames.saturating_sub(n as u32)..frames);
         if let Some(k) = args.get("hold")
-            && (20..30).contains(&i)
+            && held.contains(&i)
         {
             let key = if k == "e" { egui::Key::E } else { egui::Key::Q };
-            raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: i > 20, modifiers: Default::default() });
+            raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: i > held.start, modifiers: Default::default() });
         }
         let mut enc = dev.create_command_encoder(&Default::default());
         let d = core.frame(raw, 1.0 / 60.0, size, &mut enc, &view);

@@ -69,9 +69,10 @@ impl Core {
         self.captured = true;
     }
 
-    /// What the crosshair is on, and how far along a hold of E is (0 to 1).
-    pub fn prompt(&self) -> Option<(Station, f32)> {
-        Some((self.station?, (self.hold / HOLD).min(1.0)))
+    /// What the crosshair is on, how far along a hold of E is (0 to 1), and
+    /// how many seconds the crosshair has rested there.
+    pub fn prompt(&self) -> Option<(Station, f32, f32)> {
+        Some((self.station?, (self.hold / HOLD).min(1.0), self.dwell))
     }
 
     /// Ray through the middle of the screen.
@@ -116,8 +117,16 @@ impl Core {
         self.station_clock -= dt;
         if self.station_clock <= 0.0 && self.menu.is_none() {
             self.station_clock = 0.12;
-            self.station = if playing { stations::look(&self.lib, &self.settings.decor, self.center_ray()) } else { None };
+            let station = if playing { stations::look(&self.lib, &self.settings.decor, self.center_ray()) } else { None };
+            if station != self.station {
+                self.dwell = 0.0;
+            }
+            self.station = station;
             self.hover = if playing { crate::world::pick_session(&self.lib, &self.lighting, self.center_ray()) } else { None };
+        }
+
+        if self.station.is_some() {
+            self.dwell += dt;
         }
 
         // E: tap for the quick action, hold for the menu.

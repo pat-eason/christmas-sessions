@@ -58,14 +58,14 @@ fn body(ui: &mut Ui, s: &Session, light: Color32) {
         dot(ui, light, 5.0);
         ui.label(RichText::new(&s.project).color(light));
         if let Some(b) = &s.branch {
-            ui.add(egui::Label::new(RichText::new(b).color(theme::DIM).size(12.0)).truncate());
+            ui.add(egui::Label::new(RichText::new(b).color(theme::pal().dim).size(12.0)).truncate());
         }
     });
     ui.add(egui::Label::new(RichText::new(&s.title).font(egui::FontId::new(18.0, theme::heading()))).wrap());
     let ago = span(now_ms().saturating_sub(s.state_since));
     ui.horizontal(|ui| {
         ui.label(RichText::new(s.state.label()).color(state_color(s.state)).strong());
-        ui.label(RichText::new(if s.state == State::Ended { format!("{ago} ago") } else { format!("for {ago}") }).color(theme::DIM));
+        ui.label(RichText::new(if s.state == State::Ended { format!("{ago} ago") } else { format!("for {ago}") }).color(theme::pal().dim));
     });
     if let Some(q) = &s.waiting_for {
         ui.add_space(2.0);
@@ -107,7 +107,7 @@ fn body(ui: &mut Ui, s: &Session, light: Color32) {
         facts.push("desktop app".into());
     }
     facts.push(format!("opened {} ago", span(now_ms().saturating_sub(s.started_at))));
-    ui.add(egui::Label::new(RichText::new(facts.join("  ·  ")).size(11.5).color(theme::DIM)).wrap());
+    ui.add(egui::Label::new(RichText::new(facts.join("  ·  ")).size(11.5).color(theme::pal().dim)).wrap());
     if let Some(url) = &s.pr_url {
         ui.hyperlink_to(RichText::new(url.trim_start_matches("https://github.com/")).size(11.5), url);
     }

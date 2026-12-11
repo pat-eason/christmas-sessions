@@ -69,43 +69,147 @@ fn hud(ctx: &Context, core: &Core) {
     if !core.wants_capture() {
         if core.menu().is_none() && core.pinned.is_none() && !core.dock {
             let text = "Click to look around";
-            let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(14.0), theme::CREAM);
+            let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(14.0), theme::pal().text);
             let r = Rect::from_center_size(c, g.size() + vec2(28.0, 16.0));
-            p.rect_filled(r, 16, theme::GLASS);
-            p.galley(r.center() - g.size() * 0.5, g, theme::CREAM);
+            p.rect_filled(r, 16, theme::pal().glass);
+            p.galley(r.center() - g.size() * 0.5, g, theme::pal().text);
         }
         return;
     }
     p.circle_filled(c, 3.2, Color32::from_black_alpha(90));
-    p.circle_filled(c, 2.0, theme::CREAM.gamma_multiply(0.9));
-    let Some((station, progress)) = core.prompt() else { return };
+    p.circle_filled(c, 2.0, theme::pal().text.gamma_multiply(0.9));
+    let Some((station, progress, dwell)) = core.prompt() else { return };
     let decor = &core.settings.decor;
-    let mut lines: Vec<(&str, String)> = vec![("Hold E", station.menu_label(decor))];
+    let mut lines: Vec<(Key, String)> = vec![(Key::Hold(progress), station.menu_label(decor))];
     if let Some(tap) = station.tap_label(decor, core.settings.env.fire) {
-        lines.push(("Tap E", tap.into()));
+        lines.push((Key::Tap, tap.into()));
     }
     if core.hovered_session().is_some() {
-        lines.push(("Click", "Open this session".into()));
+        lines.push((Key::Click, "Open this session".into()));
     }
+    // Lingering without pressing anything earns a word on how.
+    let help = ease(((dwell - HELP_AFTER) / 0.35).clamp(0.0, 1.0));
+    let pal = theme::pal();
+    let body = ctx.global_style().text_styles[&egui::TextStyle::Body].size;
     let mut y = c.y + 34.0;
-    for (k, (key, what)) in lines.iter().enumerate() {
-        let kg = p.layout_no_wrap((*key).into(), egui::FontId::proportional(11.5), Color32::from_rgb(34, 20, 10));
-        let wg = p.layout_no_wrap(what.clone(), egui::FontId::proportional(13.5), theme::CREAM);
-        let w = kg.size().x + wg.size().x + 34.0;
-        let r = Rect::from_min_size(pos2(c.x - w * 0.5, y), vec2(w, 26.0));
-        p.rect_filled(r, 13, theme::GLASS);
-        let key_rect = Rect::from_min_size(r.min + vec2(5.0, 4.0), vec2(kg.size().x + 12.0, 18.0));
-        p.rect_filled(key_rect, 9, theme::GOLD);
-        // The first line fills its key as E is held.
-        if k == 0 && progress > 0.0 {
-            let mut done = key_rect;
-            done.set_width(key_rect.width() * progress);
-            p.rect_filled(done, 9, theme::CREAM);
+    for (key, what) in lines {
+        let wg = p.layout_no_wrap(what, egui::FontId::proportional(body), pal.text);
+        let cap = keycap_size(&p, key);
+        let word = key.helper().map(|w| p.layout_no_wrap(w.into(), egui::FontId::proportional(body - 2.0), pal.accent));
+        let word_w = word.as_ref().map_or(0.0, |g| (g.size().x + 8.0) * help);
+        let w = 5.0 + cap.x + 10.0 + word_w + wg.size().x + 14.0;
+        let r = Rect::from_min_size(pos2(c.x - w * 0.5, y), vec2(w, cap.y + 10.0));
+        p.rect_filled(r, r.height() * 0.5, pal.glass);
+        let cap_rect = Rect::from_min_size(r.min + vec2(5.0, 5.0), cap);
+        keycap(&p, cap_rect, key);
+        let mut x = cap_rect.right() + 10.0;
+        if let Some(g) = word {
+            if help > 0.0 {
+                let color = pal.accent.gamma_multiply(help);
+                p.galley_with_override_text_color(pos2(x, r.center().y - g.size().y * 0.5), g, color);
+            }
+            x += word_w;
         }
-        p.galley(key_rect.center() - kg.size() * 0.5, kg, Color32::from_rgb(34, 20, 10));
-        p.galley(pos2(key_rect.right() + 9.0, r.center().y - wg.size().y * 0.5), wg, theme::CREAM);
-        y += 31.0;
+        p.galley(pos2(x, r.center().y - wg.size().y * 0.5), wg, pal.text);
+        y += r.height() + 6.0;
     }
+}
+
+/// Seconds the crosshair must rest on something before the helper words appear.
+const HELP_AFTER: f32 = 1.4;
+
+fn ease(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A key in the crosshair prompt.
+#[derive(Clone, Copy)]
+enum Key {
+    /// E, with how far along the hold is.
+    Hold(f32),
+    Tap,
+    Click,
+}
+
+impl Key {
+    fn label(self) -> &'static str {
+        match self {
+            Key::Hold(_) | Key::Tap => "E",
+            Key::Click => "Click",
+        }
+    }
+
+    fn helper(self) -> Option<&'static str> {
+        match self {
+            Key::Hold(_) => Some("Hold"),
+            Key::Tap => Some("Tap"),
+            Key::Click => None,
+        }
+    }
+}
+
+const CAP: f32 = 26.0;
+
+fn keycap_size(p: &egui::Painter, key: Key) -> egui::Vec2 {
+    let g = p.layout_no_wrap(key.label().into(), egui::FontId::proportional(12.5), Color32::WHITE);
+    vec2((g.size().x + 14.0).max(CAP), CAP)
+}
+
+/// A keyboard key whose border fills clockwise from the top as it is held.
+fn keycap(p: &egui::Painter, r: Rect, key: Key) {
+    let pal = theme::pal();
+    let radius = 6.0;
+    let done = matches!(key, Key::Hold(t) if t >= 1.0);
+    // A darker lip under the cap gives it some depth.
+    p.rect_filled(r.translate(vec2(0.0, 2.0)), radius, Color32::from_black_alpha(110));
+    p.rect_filled(r, radius, if done { pal.accent } else { Color32::from_black_alpha(70) });
+    p.rect_stroke(r, radius, Stroke::new(1.2, pal.dim.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+    if let Key::Hold(t) = key
+        && t > 0.0
+        && !done
+    {
+        let edge = border(r.shrink(0.75), radius - 0.75);
+        p.add(egui::Shape::line(along(&edge, t), Stroke::new(2.2, pal.accent)));
+    }
+    let color = if done { pal.on_accent } else { pal.text };
+    let g = p.layout_no_wrap(key.label().into(), egui::FontId::proportional(12.5), color);
+    p.galley(r.center() - g.size() * 0.5, g, color);
+}
+
+/// The outline of a rounded rectangle, clockwise from the middle of its top edge.
+fn border(r: Rect, radius: f32) -> Vec<egui::Pos2> {
+    let mut pts = vec![pos2(r.center().x, r.top())];
+    let corners = [
+        (pos2(r.right() - radius, r.top() + radius), -90.0f32),
+        (pos2(r.right() - radius, r.bottom() - radius), 0.0),
+        (pos2(r.left() + radius, r.bottom() - radius), 90.0),
+        (pos2(r.left() + radius, r.top() + radius), 180.0),
+    ];
+    for (c, start) in corners {
+        for i in 0..=8 {
+            let a = (start + 90.0 * i as f32 / 8.0).to_radians();
+            pts.push(c + radius * vec2(a.cos(), a.sin()));
+        }
+    }
+    pts.push(pos2(r.center().x, r.top()));
+    pts
+}
+
+/// The first `t` (0 to 1) of a path, by length.
+fn along(pts: &[egui::Pos2], t: f32) -> Vec<egui::Pos2> {
+    let total: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let mut left = total * t;
+    let mut out = vec![pts[0]];
+    for w in pts.windows(2) {
+        let d = w[0].distance(w[1]);
+        if d >= left {
+            out.push(w[0] + (w[1] - w[0]) * (left / d.max(1e-6)));
+            break;
+        }
+        left -= d;
+        out.push(w[1]);
+    }
+    out
 }
 
 fn dock(ctx: &Context, core: &mut Core) {
@@ -165,16 +269,16 @@ fn hint(ctx: &Context, core: &Core) {
     let Some(text) = core.hint() else { return };
     let screen = ctx.content_rect();
     let p = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::unique("hint")));
-    let galley = p.layout_no_wrap(text, egui::FontId::proportional(13.0), theme::CREAM);
+    let galley = p.layout_no_wrap(text, egui::FontId::proportional(13.0), theme::pal().text);
     let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 84.0), galley.size() + vec2(24.0, 12.0));
-    p.rect_filled(r, 14, theme::GLASS);
-    p.galley(r.center() - galley.size() * 0.5, galley, theme::CREAM);
+    p.rect_filled(r, 14, theme::pal().glass);
+    p.galley(r.center() - galley.size() * 0.5, galley, theme::pal().text);
 }
 
 fn selection_box(ctx: &Context, core: &Core) {
     let Some(corners) = core.selection_corners() else { return };
     let p = ctx.layer_painter(egui::LayerId::background());
-    let stroke = Stroke::new(1.5, theme::GOLD.gamma_multiply(0.85));
+    let stroke = Stroke::new(1.5, theme::pal().accent.gamma_multiply(0.85));
     // Corner index bits are x, y, z.
     for a in 0..8usize {
         for bit in [1, 2, 4] {
@@ -201,7 +305,7 @@ fn cinema_overlay(ctx: &Context, core: &Core) {
     }
     let a = core.cinema_hint_alpha();
     if a > 0.0 {
-        p.text(pos2(s.center().x, s.bottom() - bar.max(44.0) * 0.5), Align2::CENTER_CENTER, "Esc to leave    → next shot", egui::FontId::proportional(13.0), theme::CREAM.gamma_multiply(a * 0.8));
+        p.text(pos2(s.center().x, s.bottom() - bar.max(44.0) * 0.5), Align2::CENTER_CENTER, "Esc to leave    → next shot", egui::FontId::proportional(13.0), theme::pal().text.gamma_multiply(a * 0.8));
     }
 }
 

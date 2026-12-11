@@ -98,6 +98,8 @@ pub struct Core {
     station: Option<crate::stations::Station>,
     station_clock: f32,
     hold: f32,
+    /// Seconds the crosshair has rested on the current station.
+    dwell: f32,
     held_open: bool,
     /// The bottom menu, shown and hidden with Esc.
     pub dock: bool,
@@ -123,7 +125,7 @@ impl Core {
         let [w, h] = pixels.fit(o.size, o.settings.quality);
         let renderer = Renderer::new(dev.clone(), queue, &lib, w, h);
         let ctx = Context::default();
-        ui::install(&ctx);
+        ui::install(&ctx, o.settings.look);
         let painter = egui_wgpu::Renderer::new(&dev, render::OUTPUT, Default::default());
         let audio = o.audio.then(|| Audio::new().inspect_err(|e| log::warn!("no sound: {e:#}")).ok()).flatten();
         let camera = Camera::default();
@@ -173,6 +175,7 @@ impl Core {
             station: None,
             station_clock: 0.0,
             hold: 0.0,
+            dwell: 0.0,
             held_open: false,
             dock: false,
             quit: false,

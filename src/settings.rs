@@ -24,9 +24,39 @@ impl Quality {
     }
 }
 
+/// Typeface and colour scheme for everything drawn over the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Look {
+    /// Serif headings, humanist sans body; pine glass and brass.
+    #[default]
+    Evergreen,
+    /// All serif, high contrast; cranberry glass and champagne.
+    Velvet,
+    /// All geometric sans; midnight glass and lingonberry.
+    Frost,
+    /// Slab-leaning serif throughout; espresso glass and candle flame.
+    Hearth,
+    /// The first look: New York over SF on smoked amber.
+    Original,
+}
+
+impl Look {
+    pub const ALL: [Look; 5] = [Look::Evergreen, Look::Velvet, Look::Frost, Look::Hearth, Look::Original];
+    pub fn label(self) -> &'static str {
+        match self {
+            Look::Evergreen => "Evergreen",
+            Look::Velvet => "Velvet",
+            Look::Frost => "Frost",
+            Look::Hearth => "Hearth",
+            Look::Original => "Original",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub look: Look,
     pub env: EnvSettings,
     pub decor: Decor,
     pub colors: ProjectColors,
@@ -47,6 +77,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            look: Look::default(),
             env: EnvSettings::default(),
             decor: Decor::default(),
             colors: ProjectColors::default(),
