@@ -28,13 +28,14 @@ struct VO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @
     return o;
 }
 @fragment fn fs(v: VO) -> @location(0) vec4f {
-    let l = length(v.q); let aa = 1.4 / v.zr.y;
+    // Edge falloff scales with the disc, so large discs fade out instead of cutting off.
+    let l = length(v.q); let aa = max(1.4 / v.zr.y, 0.22);
     var a = 1.0 - smoothstep(1.0 - aa, 1.0, l);
     // The barrel clips discs towards the frame edge into cat's eyes.
     let l2 = length(v.q + vec2f(v.zr.z, v.zr.w) * 0.42); a *= 1.0 - smoothstep(1.18 - aa, 1.18, l2);
     let d = g.fwd.w / max(textureLoad(t_depth, vec2i(v.pos.xy), 0), 1e-7);
     // Things in front that are themselves sharp cut into the disc.
     if (d < v.zr.x - 0.05) { let rr = abs(g.post.z * g.res.y * (d - g.post.y) / d); a *= sat(rr / v.zr.y); }
-    let rim = 0.82 + 0.34 * smoothstep(0.55, 0.96, l);
+    let rim = 0.9 + 0.16 * smoothstep(0.45, 0.85, l);
     return vec4f(v.col * a * rim, 0.0);
 }

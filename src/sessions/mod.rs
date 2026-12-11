@@ -327,7 +327,7 @@ impl Watcher {
                 };
                 while tx.send(scanner.scan()).is_ok() {
                     wake();
-                    std::thread::sleep(Duration::from_millis(1500));
+                    std::thread::sleep(Duration::from_secs(10));
                 }
             })
             .expect("spawn session watcher");

@@ -230,6 +230,11 @@ const REEL: &[Shot] = &[
     Shot { seconds: 14.0, eye: [at_tree(-0.8, 1.30, 1.7), v(-0.5, 1.55, 2.65)], look: [at_tree(-0.1, 1.2, 0.0), v(-0.3, 1.12, -1.8)], fov: [42.0, 62.0], focus: [at_tree(-0.2, 1.2, 0.6), at_tree(-0.2, 1.2, 0.5)], aperture: 0.010, hold: 0.0 },
 ];
 
+/// Stretches every shot, so the camera moves slower and each one lingers.
+const LINGER: f32 = 1.6;
+/// Seconds spent fading in and out of black at each cut.
+const DIP: f32 = 1.0;
+
 /// Plays the reel in a loop, dipping to black between shots.
 #[derive(Default, Clone, Debug)]
 pub struct Reel {
@@ -255,8 +260,9 @@ impl Reel {
         let cut = self.t == 0.0;
         self.t += dt.max(1e-4);
         let s = &REEL[self.shot];
-        let frame = ReelFrame { view: s.at(self.t / s.seconds), fade: (self.t / 0.7).min((s.seconds - self.t) / 0.7).clamp(0.0, 1.0), cut };
-        if self.t >= s.seconds {
+        let len = s.len();
+        let frame = ReelFrame { view: s.at(self.t / len), fade: (self.t / DIP).min((len - self.t) / DIP).clamp(0.0, 1.0), cut };
+        if self.t >= len {
             self.skip();
         }
         frame
@@ -264,6 +270,10 @@ impl Reel {
 }
 
 impl Shot {
+    fn len(&self) -> f32 {
+        self.seconds * LINGER
+    }
+
     fn at(&self, t: f32) -> View {
         let t = t.clamp(0.0, 1.0);
         // Nearly constant speed with soft ends, like a motorised slider.
@@ -328,7 +338,7 @@ mod tests {
     #[test]
     fn the_reel_loops_and_marks_cuts() {
         let mut r = Reel::default();
-        let total: f32 = REEL.iter().map(|s| s.seconds).sum();
+        let total: f32 = REEL.iter().map(Shot::len).sum();
         let cuts = (0..(total * 60.0) as usize + 60).filter(|_| r.step(1.0 / 60.0).cut).count();
         assert_eq!(cuts, REEL.len() + 1);
     }
