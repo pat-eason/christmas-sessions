@@ -17,6 +17,9 @@ done
 iconutil -c icns "$set_dir" -o "$app/Contents/Resources/icon.icns"
 rm -rf "$(dirname "$set_dir")"
 
+author="Pat Eason"
+email="patrick@pateason.io"
+year=$(date +%Y)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -24,7 +27,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Christmas Sessions</string>
   <key>CFBundleDisplayName</key><string>Christmas Sessions</string>
-  <key>CFBundleIdentifier</key><string>local.christmas-sessions</string>
+  <key>CFBundleIdentifier</key><string>io.pateason.christmas-sessions</string>
   <key>CFBundleExecutable</key><string>christmas-sessions</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -33,6 +36,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© $year $author ($email)</string>
+  <key>CFBundleGetInfoString</key><string>Christmas Sessions $version, © $year $author ($email)</string>
 </dict></plist>
 PLIST
 codesign --force --sign - "$app"

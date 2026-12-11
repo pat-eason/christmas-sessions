@@ -2,6 +2,7 @@
 name = "christmas-sessions"
 version = "0.1.0"
 edition = "2024"
+authors = ["Pat Eason <patrick@pateason.io>"]
 description = "A ray-traced Christmas cabin whose tree lights are your Claude Code sessions"
 license = "MIT"
 
