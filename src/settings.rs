@@ -27,8 +27,10 @@ impl Quality {
 /// Typeface and colour scheme for everything drawn over the scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Look {
-    /// Serif headings, humanist sans body; pine glass and brass.
+    /// Chunky candy shapes in ice and berry, with springy motion.
     #[default]
+    Frosted,
+    /// Serif headings, humanist sans body; pine glass and brass.
     Evergreen,
     /// All serif, high contrast; cranberry glass and champagne.
     Velvet,
@@ -41,9 +43,10 @@ pub enum Look {
 }
 
 impl Look {
-    pub const ALL: [Look; 5] = [Look::Evergreen, Look::Velvet, Look::Frost, Look::Hearth, Look::Original];
+    pub const ALL: [Look; 6] = [Look::Frosted, Look::Evergreen, Look::Velvet, Look::Frost, Look::Hearth, Look::Original];
     pub fn label(self) -> &'static str {
         match self {
+            Look::Frosted => "Frosted",
             Look::Evergreen => "Evergreen",
             Look::Velvet => "Velvet",
             Look::Frost => "Frost",

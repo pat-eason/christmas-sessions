@@ -28,22 +28,22 @@ pub fn show(ctx: &Context, core: &mut Core) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     if let Some(label) = launch::orca_action(&s)
-                        && ui.button(label).clicked()
+                        && theme::button(ui, label).clicked()
                     {
                         core.open_session(s.clone(), Where::Orca);
                     }
                     if let Some((label, why)) = launch::claude_action(&s)
-                        && ui.button(label).on_hover_text(why).clicked()
+                        && theme::button(ui, label).on_hover_text(why).clicked()
                     {
                         core.open_session(s.clone(), Where::Claude);
                     }
                     let (label, why) = launch::terminal_action(&s);
-                    let b = ui.button(label);
+                    let b = theme::button(ui, label);
                     let b = match why { Some(w) => b.on_hover_text(w), None => b };
                     if b.clicked() {
                         core.open_session(s.clone(), Where::Terminal);
                     }
-                    if ui.button("Close").clicked() {
+                    if theme::button(ui, "Close").clicked() {
                         core.pinned = None;
                     }
                 });
@@ -64,7 +64,7 @@ fn body(ui: &mut Ui, s: &Session, light: Color32) {
     ui.add(egui::Label::new(RichText::new(&s.title).font(egui::FontId::new(18.0, theme::heading()))).wrap());
     let ago = span(now_ms().saturating_sub(s.state_since));
     ui.horizontal(|ui| {
-        ui.label(RichText::new(s.state.label()).color(state_color(s.state)).strong());
+        ui.label(RichText::new(s.state.label()).color(theme::readable(state_color(s.state))).strong());
         ui.label(RichText::new(if s.state == State::Ended { format!("{ago} ago") } else { format!("for {ago}") }).color(theme::pal().dim));
     });
     if let Some(q) = &s.waiting_for {

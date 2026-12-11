@@ -22,7 +22,7 @@ struct Globals {
     fire_col: vec4f,      // colour, 1 when lit
     tree: vec4f,          // foot of the tree, exterior window glow
     post: vec4f,          // exposure bias, focus distance, aperture, grain
-    misc: vec4f,          // clock hours, highlighted session slots pulse, vignette, dt
+    misc: vec4f,          // clock hours, menu veil, vignette, dt
     counts: vec4u,        // lights, slots that cast light, frame
     eye: vec4f,           // diopters of the two meridians, axis, strength (0 with glasses)
     lens0: vec4f,         // centre of each lens, half width

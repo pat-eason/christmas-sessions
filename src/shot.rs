@@ -112,7 +112,7 @@ pub fn run(args: &HashMap<String, String>) -> Result<()> {
             bench = std::time::Instant::now();
         }
         let mut enc = dev.create_command_encoder(&Default::default());
-        r.render(&mut enc, &tv, &Frame { view, sky: s, time: t, dt: 1.0 / 60.0, slots: &slots, lights: &lights, unrest: 0.0, exposure: num("ev", 0.0), vignette: 0.5, grain: 0.008, eye: None, held: &[] });
+        r.render(&mut enc, &tv, &Frame { view, sky: s, time: t, dt: 1.0 / 60.0, slots: &slots, lights: &lights, unrest: 0.0, exposure: num("ev", 0.0), vignette: 0.5, veil: 0.0, grain: 0.008, eye: None, held: &[] });
         queue.submit([enc.finish()]);
     }
     dev.poll(wgpu::PollType::wait_indefinitely())?;

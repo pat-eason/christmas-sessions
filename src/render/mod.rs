@@ -63,6 +63,8 @@ pub struct Frame<'a> {
     /// Exposure bias in stops.
     pub exposure: f32,
     pub vignette: f32,
+    /// Blurs and darkens the lower screen behind a menu, 0 to 1.
+    pub veil: f32,
     pub grain: f32,
     /// Seeing without glasses; `None` with them on.
     pub eye: Option<Eye>,
@@ -341,7 +343,7 @@ impl Renderer {
             fire_col: Vec3::from(FIRE_COLOR).extend(s.fire_level).into(),
             tree: TREE_POS.extend(spill).into(),
             post: [f.exposure, f.view.focus, f.view.aperture, f.grain],
-            misc: [s.hour, 0.0, f.vignette, f.dt],
+            misc: [s.hour, f.veil, f.vignette, f.dt],
             counts: [f.lights.len() as u32, f.slots.len().min(SLOT_COUNT) as u32, self.frame, 0],
             eye: f.eye.map_or([0.0; 4], |e| [e.meridians[0], e.meridians[1], e.axis, 1.0]),
             lens0: f.eye.and_then(|e| e.lenses).map_or([0.0; 4], |l| l.0[0].extend(LENS_HALF[0]).into()),

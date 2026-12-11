@@ -33,11 +33,14 @@ fn agx(v0: vec3f) -> vec3f { // Troy Sobotka's AgX, polynomial fit by Benjamin W
     let amt = sat(1.0 - lum(hi - lo) / (lum(hi) + 0.02)) * 0.55 + 0.12;
     c = clamp(c + (c - (a + b + d + e) * 0.25) * amt, lo * 0.9, hi * 1.1);
 
-    c = mix(c, textureSampleLevel(t_bloom, s_lin, v.uv, 0.0).rgb, 0.065);
+    // Behind a menu, the lower screen melts into the blurred bloom chain.
+    let veil = g.misc.y * smoothstep(0.25, 1.0, v.uv.y + r2 * 0.6);
+    c = mix(c, textureSampleLevel(t_bloom, s_lin, v.uv, 0.0).rgb, mix(0.065, 0.92, veil));
     c *= ev.x * exp2(g.post.x);
     c *= 1.0 - smoothstep(0.10, 0.75, r2 * 1.35) * g.misc.z * 0.9;
     // Meet firelight halfway, as a camera's white balance would.
     c = agx(c * vec3f(0.94, 1.0, 1.17));
+    c *= 1.0 - g.misc.y * (0.12 + 0.55 * smoothstep(0.2, 1.0, v.uv.y + r2 * 0.8));
     seed_rng(vec2u(v.pos.xy), g.counts.z); let n = rnd() + rnd() - 1.0;
     c += n * (g.post.w * (0.4 + 0.6 * (1.0 - lum(c))) + 0.5 / 255.0);
     // The AgX curve is already display-encoded.

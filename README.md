@@ -82,3 +82,5 @@ cargo run --release -- --shot out.png --ui --first --feet -0.6,0,1.1 --look 0.6,
 The app icon is made from `assets/icon-source.png` with `--make-icon assets/icon-source.png assets/icon.png`. It removes the black background, fits a clean rounded outline and adds the gold rim. `scripts/bundle.sh` turns `assets/icon.png` into the app's icon set.
 
 There are a few things in wgpu's Metal backend to know about if you work on the renderer. Its acceleration-structure builds are not ordered with later submissions, so `src/render/scene.rs` waits after each build; without that wait, rays silently miss everything. The comments there explain more.
+
+The Frosted look bundles two fonts from Google Fonts in `assets/fonts`: Mountains of Christmas by Tart Workshop (Apache License 2.0) and Fredoka by Milena Brandão and Hafontia (SIL Open Font License 1.1). Their licences sit beside them.

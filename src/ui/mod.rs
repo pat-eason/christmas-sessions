@@ -54,11 +54,26 @@ pub fn draw(ctx: &Context, core: &mut Core) {
         panels::station_menu(ctx, core);
     }
     panels::show(ctx, core);
-    if core.dock {
-        dock(ctx, core);
+    if let Some(((), open)) = fading(ctx, "dock", core.dock.then_some(())) {
+        dock(ctx, core, open);
     }
     hint(ctx, core);
     popup::show(ctx, core);
+}
+
+/// Keeps something on screen while it animates out: the value to draw (the
+/// last one shown, once it has gone) and how far open it is, eased, 0 to 1.
+pub(crate) fn fading<T: Clone + Send + Sync + 'static>(ctx: &Context, name: &str, current: Option<T>) -> Option<(T, f32)> {
+    let id = Id::unique(name).with("fading");
+    let t = ctx.animate_bool_with_time(id, current.is_some(), 0.24);
+    if let Some(v) = &current {
+        ctx.data_mut(|d| d.insert_temp(id.with("last"), v.clone()));
+    }
+    if t <= 0.0 {
+        return None;
+    }
+    let v = current.or_else(|| ctx.data(|d| d.get_temp::<T>(id.with("last"))))?;
+    Some((v, egui::emath::easing::cubic_out(t)))
 }
 
 /// Crosshair and what holding E would do.
@@ -69,9 +84,9 @@ fn hud(ctx: &Context, core: &Core) {
     if !core.wants_capture() {
         if core.menu().is_none() && core.pinned.is_none() && !core.dock {
             let text = "Click to look around";
-            let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(14.0), theme::pal().text);
-            let r = Rect::from_center_size(c, g.size() + vec2(28.0, 16.0));
-            p.rect_filled(r, 16, theme::pal().glass);
+            let g = p.layout_no_wrap(text.into(), egui::FontId::proportional(15.0), theme::pal().text);
+            let r = Rect::from_center_size(c, g.size() + vec2(32.0, 18.0));
+            theme::bubble(&p, r);
             p.galley(r.center() - g.size() * 0.5, g, theme::pal().text);
         }
         return;
@@ -87,39 +102,50 @@ fn hud(ctx: &Context, core: &Core) {
     if core.hovered_session().is_some() {
         lines.push((Key::Click, "Open this session".into()));
     }
-    // Lingering without pressing anything earns a word on how.
-    let help = ease(((dwell - HELP_AFTER) / 0.35).clamp(0.0, 1.0));
+    // The words on how spring in as soon as something can be used.
+    let t = (dwell / 0.35).clamp(0.0, 1.0);
+    let help = if t > 0.0 { egui::emath::easing::back_out(t) } else { 0.0 };
     let pal = theme::pal();
     let body = ctx.global_style().text_styles[&egui::TextStyle::Body].size;
+    let row_h = theme::keycap_size(0.0).y + 12.0;
     let mut y = c.y + 34.0;
     for (key, what) in lines {
-        let wg = p.layout_no_wrap(what, egui::FontId::proportional(body), pal.text);
-        let cap = keycap_size(&p, key);
-        let word = key.helper().map(|w| p.layout_no_wrap(w.into(), egui::FontId::proportional(body - 2.0), pal.accent));
-        let word_w = word.as_ref().map_or(0.0, |g| (g.size().x + 8.0) * help);
-        let w = 5.0 + cap.x + 10.0 + word_w + wg.size().x + 14.0;
-        let r = Rect::from_min_size(pos2(c.x - w * 0.5, y), vec2(w, cap.y + 10.0));
-        p.rect_filled(r, r.height() * 0.5, pal.glass);
-        let cap_rect = Rect::from_min_size(r.min + vec2(5.0, 5.0), cap);
-        keycap(&p, cap_rect, key);
-        let mut x = cap_rect.right() + 10.0;
+        let wg = p.layout_no_wrap(what, egui::FontId::proportional(body + if pal.chunky { 2.0 } else { 0.0 }), pal.text);
+        let lg = p.layout_no_wrap(key.label().into(), theme::key_font(), pal.text);
+        let cap = theme::keycap_size(lg.size().x);
+        let word = key.helper().map(|w| p.layout_no_wrap(w.into(), egui::FontId::new(body - 1.0, theme::strong()), if pal.chunky { pal.on_tag } else { pal.accent }));
+        let word_w = word.as_ref().map_or(0.0, |g| (g.size().x + if pal.chunky { 24.0 } else { 8.0 }) * help.min(1.0));
+        let w = 6.0 + cap.x + 12.0 + word_w + wg.size().x + 18.0;
+        let r = Rect::from_min_size(pos2(c.x - w * 0.5, y), vec2(w, row_h));
+        theme::bubble(&p, r);
+        let cap_rect = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - cap.y * 0.5), cap);
+        keycap(ctx, &p, cap_rect, key, lg);
+        let mut x = cap_rect.right() + 12.0;
         if let Some(g) = word {
             if help > 0.0 {
-                let color = pal.accent.gamma_multiply(help);
-                p.galley_with_override_text_color(pos2(x, r.center().y - g.size().y * 0.5), g, color);
+                tag(&p, pos2(x, r.center().y), g, help);
             }
             x += word_w;
         }
         p.galley(pos2(x, r.center().y - wg.size().y * 0.5), wg, pal.text);
-        y += r.height() + 6.0;
+        y += r.height() + if pal.chunky { 10.0 } else { 6.0 };
     }
 }
 
-/// Seconds the crosshair must rest on something before the helper words appear.
-const HELP_AFTER: f32 = 1.4;
-
-fn ease(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
+/// A helper word such as "Hold", scaled by `s` from its left edge (springing past 1).
+fn tag(p: &egui::Painter, left_mid: egui::Pos2, g: std::sync::Arc<egui::Galley>, s: f32) {
+    let pal = theme::pal();
+    if !pal.chunky {
+        p.galley_with_override_text_color(pos2(left_mid.x, left_mid.y - g.size().y * 0.5), g, pal.accent.gamma_multiply(s.min(1.0)));
+        return;
+    }
+    let size = (g.size() + vec2(18.0, 8.0)) * s;
+    let r = Rect::from_min_size(pos2(left_mid.x, left_mid.y - size.y * 0.5), size);
+    p.rect_filled(r.translate(vec2(0.0, 2.0 * s)), size.y * 0.5, pal.tag.gamma_multiply(0.6));
+    p.rect_filled(r, size.y * 0.5, pal.tag);
+    if s > 0.6 {
+        p.galley(r.center() - g.size() * 0.5, g, pal.on_tag);
+    }
 }
 
 /// A key in the crosshair prompt.
@@ -148,32 +174,41 @@ impl Key {
     }
 }
 
-const CAP: f32 = 26.0;
-
-fn keycap_size(p: &egui::Painter, key: Key) -> egui::Vec2 {
-    let g = p.layout_no_wrap(key.label().into(), egui::FontId::proportional(12.5), Color32::WHITE);
-    vec2((g.size().x + 14.0).max(CAP), CAP)
-}
-
 /// A keyboard key whose border fills clockwise from the top as it is held.
-fn keycap(p: &egui::Painter, r: Rect, key: Key) {
+fn keycap(ctx: &Context, p: &egui::Painter, r: Rect, key: Key, label: std::sync::Arc<egui::Galley>) {
     let pal = theme::pal();
+    let progress = if let Key::Hold(t) = key { t } else { 0.0 };
+    let done = progress >= 1.0;
+    if pal.chunky {
+        // The cap sinks a little while held and springs back up on release.
+        let id = Id::unique(if matches!(key, Key::Hold(_)) { "keycap hold" } else { "keycap" });
+        let down = ctx.animate_bool_with_time_and_easing(id, progress > 0.0, 0.25, egui::emath::easing::back_out);
+        let radius = 11.0;
+        p.rect_filled(r.expand(3.0), radius + 3.0, pal.track);
+        if progress > 0.0 {
+            let edge = border(r.expand(1.5), radius + 1.5);
+            p.add(egui::Shape::line(along(&edge, progress), Stroke::new(3.5, pal.accent)));
+        }
+        let cap = r.shrink(1.0).translate(vec2(0.0, 2.0 * down));
+        p.rect_filled(cap.translate(vec2(0.0, 3.0 - 2.0 * down)), radius, pal.button_lip);
+        p.rect_filled(cap, radius, if done { pal.accent } else { Color32::WHITE });
+        let gloss = Rect::from_min_max(cap.min + vec2(5.0, 3.0), pos2(cap.right() - 5.0, cap.top() + cap.height() * 0.38));
+        p.rect_filled(gloss, 6, Color32::from_white_alpha(if done { 60 } else { 0 }));
+        let color = if done { pal.on_accent } else { pal.accent };
+        p.galley_with_override_text_color(cap.center() - label.size() * 0.5 + vec2(0.0, 1.0), label, color);
+        return;
+    }
     let radius = 6.0;
-    let done = matches!(key, Key::Hold(t) if t >= 1.0);
     // A darker lip under the cap gives it some depth.
     p.rect_filled(r.translate(vec2(0.0, 2.0)), radius, Color32::from_black_alpha(110));
     p.rect_filled(r, radius, if done { pal.accent } else { Color32::from_black_alpha(70) });
     p.rect_stroke(r, radius, Stroke::new(1.2, pal.dim.gamma_multiply(0.55)), egui::StrokeKind::Inside);
-    if let Key::Hold(t) = key
-        && t > 0.0
-        && !done
-    {
+    if progress > 0.0 && !done {
         let edge = border(r.shrink(0.75), radius - 0.75);
-        p.add(egui::Shape::line(along(&edge, t), Stroke::new(2.2, pal.accent)));
+        p.add(egui::Shape::line(along(&edge, progress), Stroke::new(2.2, pal.accent)));
     }
     let color = if done { pal.on_accent } else { pal.text };
-    let g = p.layout_no_wrap(key.label().into(), egui::FontId::proportional(12.5), color);
-    p.galley(r.center() - g.size() * 0.5, g, color);
+    p.galley_with_override_text_color(r.center() - label.size() * 0.5, label, color);
 }
 
 /// The outline of a rounded rectangle, clockwise from the middle of its top edge.
@@ -212,9 +247,11 @@ fn along(pts: &[egui::Pos2], t: f32) -> Vec<egui::Pos2> {
     out
 }
 
-fn dock(ctx: &Context, core: &mut Core) {
-    egui::Area::new(Id::unique("dock")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -18.0)).order(Order::Middle).show(ctx, |ui| {
-        theme::glass().inner_margin(egui::Margin::symmetric(8, 7)).corner_radius(22).show(ui, |ui| {
+fn dock(ctx: &Context, core: &mut Core, open: f32) {
+    let area = egui::Area::new(Id::unique("dock")).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -18.0 + 40.0 * (1.0 - open)));
+    area.order(Order::Middle).fade_in(false).interactable(core.dock).show(ctx, |ui| {
+        ui.set_opacity(open);
+        theme::glass().inner_margin(egui::Margin::symmetric(8, 7)).corner_radius(if theme::pal().chunky { 30 } else { 22 }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let first = core.first_person();
@@ -269,9 +306,9 @@ fn hint(ctx: &Context, core: &Core) {
     let Some(text) = core.hint() else { return };
     let screen = ctx.content_rect();
     let p = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::unique("hint")));
-    let galley = p.layout_no_wrap(text, egui::FontId::proportional(13.0), theme::pal().text);
-    let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 84.0), galley.size() + vec2(24.0, 12.0));
-    p.rect_filled(r, 14, theme::pal().glass);
+    let galley = p.layout_no_wrap(text, egui::FontId::proportional(14.0), theme::pal().text);
+    let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 92.0), galley.size() + vec2(28.0, 14.0));
+    theme::bubble(&p, r);
     p.galley(r.center() - galley.size() * 0.5, galley, theme::pal().text);
 }
 

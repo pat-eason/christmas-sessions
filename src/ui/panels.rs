@@ -10,10 +10,12 @@ use crate::{
 use egui::{Align2, Context, Id, Order, RichText, Sense, Slider, Ui, vec2};
 
 pub fn show(ctx: &Context, core: &mut Core) {
-    let Some(panel) = core.ui.panel else { return };
-    let width = if panel == Panel::Sessions { 330.0 } else { 300.0 };
-    egui::Area::new(Id::unique("panel")).anchor(Align2::LEFT_TOP, vec2(18.0, 18.0)).order(Order::Middle).show(ctx, |ui| {
-        theme::glass().show(ui, |ui| {
+    let Some((panel, open)) = super::fading(ctx, "panel", core.ui.panel) else { return };
+    let width = if panel == Panel::Sessions || theme::pal().chunky { 330.0 } else { 300.0 };
+    let area = egui::Area::new(Id::unique("panel")).anchor(Align2::LEFT_TOP, vec2(18.0 - 36.0 * (1.0 - open), 18.0));
+    area.order(Order::Middle).fade_in(false).interactable(core.ui.panel.is_some()).show(ctx, |ui| {
+        ui.set_opacity(open);
+        theme::panel(ui, |ui| {
             ui.set_width(width);
             let room = ctx.content_rect().height() - 150.0;
             match panel {
@@ -21,7 +23,9 @@ pub fn show(ctx: &Context, core: &mut Core) {
                 Panel::Decorate => decorate(ui, core, room),
                 Panel::Sky => sky(ui, core),
                 Panel::Lights => lights(ui, core),
-                Panel::Settings => settings(ui, core),
+                Panel::Settings => {
+                    egui::ScrollArea::vertical().id_salt("settings").max_height(room).min_scrolled_height(room).show(ui, |ui| settings(ui, core));
+                }
             }
         });
     });
@@ -30,10 +34,19 @@ pub fn show(ctx: &Context, core: &mut Core) {
 /// The menu a hold of E opens, beside whatever was faced.
 pub fn station_menu(ctx: &Context, core: &mut Core) {
     use crate::stations::Station;
-    let Some(station) = core.menu() else { return };
+    let Some((station, open)) = super::fading(ctx, "station menu", core.menu()) else { return };
+    let shown = core.menu().is_some();
+    // An item that was just removed has nothing left to show while fading.
+    if let Station::Item(i) = station
+        && i >= core.settings.decor.placed.len()
+    {
+        return;
+    }
     let room = ctx.content_rect().height() - 140.0;
-    egui::Area::new(Id::unique("station menu")).anchor(Align2::RIGHT_CENTER, vec2(-36.0, 0.0)).order(Order::Middle).show(ctx, |ui| {
-        theme::glass().show(ui, |ui| {
+    let area = egui::Area::new(Id::unique("station menu")).anchor(Align2::RIGHT_CENTER, vec2(-36.0 + 36.0 * (1.0 - open), 0.0));
+    area.order(Order::Middle).fade_in(false).interactable(shown).show(ctx, |ui| {
+        ui.set_opacity(open);
+        theme::panel(ui, |ui| {
             ui.set_width(310.0);
             match station {
                 Station::Tree => {
@@ -58,13 +71,13 @@ pub fn station_menu(ctx: &Context, core: &mut Core) {
                     theme::title(ui, "Bring something in");
                     theme::caption(ui, "Pick something, then point where it should go and click.");
                     room_tab(ui, core, room - 120.0);
-                    if core.placing().is_some() {
+                    if shown && core.placing().is_some() {
                         core.close_menu();
                     }
                 }
                 Station::Item(i) => {
                     selected_item(ui, core, i);
-                    if ui.button("Pick it up and move it").clicked() {
+                    if theme::button(ui, "Pick it up and move it").clicked() {
                         core.start_moving(i);
                     }
                 }
@@ -78,7 +91,7 @@ pub fn station_menu(ctx: &Context, core: &mut Core) {
 fn fire(ui: &mut Ui, core: &mut Core) {
     theme::title(ui, "Fireplace");
     let lit = core.settings.env.fire;
-    if ui.button(if lit { "Put out the fire" } else { "Light the fire" }).clicked() {
+    if theme::button(ui, if lit { "Put out the fire" } else { "Light the fire" }).clicked() {
         core.settings.env.fire = !lit;
         core.touch();
     }
@@ -86,7 +99,7 @@ fn fire(ui: &mut Ui, core: &mut Core) {
         ui.set_min_height(28.0);
         ui.label("Stone");
         for (h, label) in [(Hearth::Stone, "Fieldstone"), (Hearth::Brick, "Brick")] {
-            if ui.selectable_label(core.settings.decor.hearth == h, label).clicked() {
+            if theme::choice(ui, core.settings.decor.hearth == h, label).clicked() {
                 core.change(|d| d.hearth = h);
             }
         }
@@ -143,7 +156,7 @@ fn lights(ui: &mut Ui, core: &mut Core) {
     ui.separator();
     ui.horizontal(|ui| {
         for (label, on) in [("All on", true), ("All off", false)] {
-            if ui.button(label).clicked() {
+            if theme::button(ui, label).clicked() {
                 core.change(|d| {
                     for i in lamps(d).collect::<Vec<_>>() {
                         d.placed[i].lit = on;
@@ -192,7 +205,7 @@ fn sessions(ui: &mut Ui, core: &mut Core, room: f32) {
             let Some(n) = tally.get(&state) else { continue };
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{} {n}", state.label())).size(12.0).color(state_color(state)));
+                ui.label(RichText::new(format!("{} {n}", state.label())).size(12.0).color(theme::readable(state_color(state))));
                 ui.label(RichText::new(state.light_behaviour()).size(11.5).color(theme::pal().dim));
             });
             let rows: Vec<usize> = (0..core.sessions.len()).filter(|i| core.sessions[*i].state == state).collect();
@@ -262,20 +275,20 @@ fn selected_item(ui: &mut Ui, core: &mut Core, i: usize) {
     tint_row(ui, item.tints, p.tint, |t| core.edit_selected(|p| p.tint = t));
     ui.horizontal(|ui| {
         if item.surface != Surface::Wall {
-            if ui.button("Turn left").clicked() {
+            if theme::button(ui, "Turn left").clicked() {
                 core.edit_selected(|p| p.yaw += 15f32.to_radians());
             }
-            if ui.button("Turn right").clicked() {
+            if theme::button(ui, "Turn right").clicked() {
                 core.edit_selected(|p| p.yaw -= 15f32.to_radians());
             }
         }
         if !item.glow.is_empty() {
             let label = if p.lit { "Switch off" } else { "Switch on" };
-            if ui.button(label).clicked() {
+            if theme::button(ui, label).clicked() {
                 core.edit_selected(|p| p.lit = !p.lit);
             }
         }
-        if ui.button("Remove").clicked() {
+        if theme::button(ui, "Remove").clicked() {
             core.remove_selected();
         }
     });
@@ -322,7 +335,7 @@ fn room_tab(ui: &mut Ui, core: &mut Core, height: f32) {
         ui.set_min_height(28.0);
         ui.label("Fireplace");
         for (h, label) in [(Hearth::Stone, "Stone"), (Hearth::Brick, "Brick")] {
-            if ui.selectable_label(core.settings.decor.hearth == h, label).clicked() {
+            if theme::choice(ui, core.settings.decor.hearth == h, label).clicked() {
                 core.change(|d| d.hearth = h);
             }
         }
@@ -335,7 +348,7 @@ fn choices<T: Copy + PartialEq>(ui: &mut Ui, title: &str, all: &[T], current: T,
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for v in all {
-            if ui.selectable_label(*v == current, label(*v)).clicked() {
+            if theme::choice(ui, *v == current, label(*v)).clicked() {
                 pick(*v);
             }
         }
@@ -368,7 +381,7 @@ fn tree_tab(ui: &mut Ui, core: &mut Core) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for k in Ornament::ALL {
-            if ui.selectable_label(hanging && core.ui.ornament == k, k.label()).clicked() {
+            if theme::choice(ui, hanging && core.ui.ornament == k, k.label()).clicked() {
                 core.ui.ornament = k;
                 core.start_hanging();
             }
@@ -386,7 +399,7 @@ fn tree_tab(ui: &mut Ui, core: &mut Core) {
             }
         }
     });
-    if !d.hung.is_empty() && ui.button(format!("Take down all {}", d.hung.len())).clicked() {
+    if !d.hung.is_empty() && theme::button(ui, format!("Take down all {}", d.hung.len())).clicked() {
         core.change(|d| d.hung.clear());
     }
 }
@@ -400,7 +413,7 @@ fn sky(ui: &mut Ui, core: &mut Core) {
         ui.label(RichText::new(env::clock_label(hour)).font(egui::FontId::new(26.0, theme::heading())));
         theme::caption(ui, part_of_day(hour));
     });
-    ui.checkbox(&mut e.sync_clock, "Follow my clock");
+    theme::toggle(ui, &mut e.sync_clock, "Follow my clock");
     ui.add_enabled_ui(!e.sync_clock, |ui| {
         let mut h = hour;
         if ui.add(Slider::new(&mut h, 0.0..=23.99).show_value(false)).changed() {
@@ -420,13 +433,13 @@ fn sky(ui: &mut Ui, core: &mut Core) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for w in Weather::ALL {
-            if ui.selectable_label(e.weather == w, w.label()).clicked() {
+            if theme::choice(ui, e.weather == w, w.label()).clicked() {
                 e.weather = w;
             }
         }
     });
     ui.add_space(4.0);
-    ui.checkbox(&mut e.aurora, "Northern lights at night");
+    theme::toggle(ui, &mut e.aurora, "Northern lights at night");
     if e.aurora && env::is_night(hour) && matches!(e.weather, Weather::Overcast | Weather::HeavySnow) {
         theme::caption(ui, "Hidden behind the clouds for now.");
     } else if e.aurora && !env::is_night(hour) {
@@ -451,13 +464,13 @@ fn settings(ui: &mut Ui, core: &mut Core) {
     let mut changed = false;
     let s = &mut core.settings;
     ui.horizontal(|ui| {
-        changed |= ui.checkbox(&mut s.sound, "Sound").changed();
+        changed |= theme::toggle(ui, &mut s.sound, "Sound").changed();
         ui.spacing_mut().slider_width = 130.0;
         changed |= ui.add_enabled(s.sound, Slider::new(&mut s.volume, 0.0..=1.0).show_value(false)).changed();
     });
-    changed |= ui.checkbox(&mut s.soft_focus, "Soft focus while exploring").changed();
-    let mut resync = ui.checkbox(&mut s.show_closed, "Keep recently closed sessions, dimmed").changed();
-    changed |= ui.checkbox(&mut s.head_bob, "Head bob while walking").changed();
+    changed |= theme::toggle(ui, &mut s.soft_focus, "Soft focus while exploring").changed();
+    let mut resync = theme::toggle(ui, &mut s.show_closed, "Keep recently closed sessions, dimmed").changed();
+    changed |= theme::toggle(ui, &mut s.head_bob, "Head bob while walking").changed();
     ui.horizontal(|ui| {
         ui.set_min_height(28.0);
         ui.label("Hands");
@@ -469,11 +482,11 @@ fn settings(ui: &mut Ui, core: &mut Core) {
             }
         }
     });
-    resync |= ui.checkbox(&mut s.demo, "Show made-up sessions").on_hover_text("For screenshots and screen sharing").changed();
-    ui.horizontal(|ui| {
+    resync |= theme::toggle(ui, &mut s.demo, "Show made-up sessions").on_hover_text("For screenshots and screen sharing").changed();
+    ui.horizontal_wrapped(|ui| {
         ui.set_min_height(28.0);
         ui.label("Look");
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing = vec2(4.0, 8.0);
         for look in crate::settings::Look::ALL {
             if theme::pill(ui, look.label(), s.look == look).clicked() && s.look != look {
                 s.look = look;
@@ -486,7 +499,7 @@ fn settings(ui: &mut Ui, core: &mut Core) {
         ui.set_min_height(28.0);
         ui.label("Picture");
         for q in Quality::ALL {
-            if ui.selectable_label(s.quality == q, q.label()).clicked() {
+            if theme::choice(ui, s.quality == q, q.label()).clicked() {
                 s.quality = q;
                 changed = true;
             }
@@ -532,7 +545,7 @@ fn settings(ui: &mut Ui, core: &mut Core) {
         }
     });
     ui.add_space(2.0);
-    if ui.button("Restore the original room").clicked() {
+    if theme::button(ui, "Restore the original room").clicked() {
         core.change(|d| *d = world::Decor::default());
         core.say("Room restored. Undo brings yours back.");
     }

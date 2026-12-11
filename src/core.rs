@@ -103,6 +103,8 @@ pub struct Core {
     held_open: bool,
     /// The bottom menu, shown and hidden with Esc.
     pub dock: bool,
+    /// How far the scene behind the dock is blurred and darkened.
+    veil: f32,
     /// Set by Quit; the window closes.
     pub quit: bool,
     /// An item picked up to move, so Esc can put it back.
@@ -178,6 +180,7 @@ impl Core {
             dwell: 0.0,
             held_open: false,
             dock: false,
+            veil: 0.0,
             quit: false,
             carrying: None,
         };
@@ -256,6 +259,8 @@ impl Core {
 
     fn render(&mut self, enc: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, sky: Sky, unrest: f32, dt: f32) {
         let cinematic = self.cinema.is_some();
+        let veiled = self.dock && !cinematic && !self.ui.hidden;
+        self.veil += (veiled as u8 as f32 - self.veil) * (1.0 - (-dt * 9.0).exp());
         let (held, eye) = self.held();
         let f = Frame {
             view: self.view,
@@ -267,6 +272,7 @@ impl Core {
             unrest,
             exposure: 0.0,
             vignette: if cinematic { 0.75 } else { 0.45 },
+            veil: self.veil,
             grain: if cinematic { 0.014 } else { 0.007 },
             eye,
             held: &held,
