@@ -64,6 +64,7 @@ pub struct Core {
     all_sessions: Vec<Session>,
     watcher: Option<Watcher>,
     lighting: Lighting,
+    seats: crate::world::Seats,
     env: Environment,
     audio: Option<Audio>,
     cinema: Option<Cinema>,
@@ -144,6 +145,7 @@ impl Core {
             all_sessions: vec![],
             watcher: o.watcher,
             lighting: Lighting::default(),
+            seats: Default::default(),
             env: Environment::new(),
             audio,
             cinema: None,
@@ -317,8 +319,7 @@ impl Core {
         let key = self.sessions.iter().fold(String::new(), |k, s| k + &s.id + s.state.label());
         if key != self.scene_key {
             self.scene_key = key;
-            self.lighting = Lighting::new(self.sessions.len());
-            self.hover = None;
+            self.relight();
             self.dirty = true;
         }
     }
@@ -340,6 +341,13 @@ impl Core {
             };
             let _ = tx.send(done.map(str::to_owned).unwrap_or_else(|e| format!("Could not open it: {e:#}.")));
         });
+    }
+
+    /// Hands out bulbs and ornaments for the current sessions.
+    fn relight(&mut self) {
+        let picks = self.seats.assign(&self.sessions);
+        self.lighting = Lighting::new(self.sessions.len(), self.settings.decor.fill, &self.lib.bulb_order, &picks);
+        self.hover = None;
     }
 
     pub fn pinned_index(&self) -> Option<usize> {
@@ -576,6 +584,9 @@ impl Core {
     fn refresh_scene(&mut self) {
         if !std::mem::take(&mut self.dirty) {
             return;
+        }
+        if self.lighting.fill != self.settings.decor.fill {
+            self.relight();
         }
         self.blocks_dirty = true;
         let mut draws = world::instances(&self.lib, &self.settings.decor, &self.lighting, &self.sessions, &self.settings.colors);

@@ -285,7 +285,11 @@ impl BulbKind {
     }
     /// How the glass colours its light: filaments run warm, LEDs pure.
     pub fn shade(self, c: Vec3) -> Vec3 {
-        let l = c.max_element().max(1e-4);
+        let l = c.max_element();
+        if l <= 0.0 {
+            // Off stays off.
+            return Vec3::ZERO;
+        }
         match self {
             BulbKind::GlassLed => (c / l).powf(1.6) * l,
             BulbKind::GlassIncandescent | BulbKind::Globe | BulbKind::Small => c.lerp(vec3(1.0, 0.6, 0.26) * l, 0.12),

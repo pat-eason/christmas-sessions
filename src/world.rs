@@ -44,6 +44,8 @@ pub struct Library {
     pub bulbs: Vec<Site>,
     /// Bough tips in hanging order: spread out, best seen ones first.
     pub hang_order: Vec<usize>,
+    /// Bulbs in the order single session lights take them: spread out, best seen first.
+    pub bulb_order: Vec<usize>,
     bounds: Vec<(Vec3, Vec3)>,
     /// Fairy lights and candle flames modelled into each item.
     sparks: Vec<Vec<Spark>>,
@@ -140,8 +142,9 @@ impl Library {
         meshes.push(string.wire);
         let bounds = meshes.iter().map(|m| if m.verts.is_empty() { (Vec3::ZERO, Vec3::ZERO) } else { m.bounds() }).collect();
         let hang_order = hang_order(&tree.tips);
+        let bulb_order = spread(&string.bulbs, 0.6);
         let sparks = meshes[items..items + ITEMS.len()].iter().map(find_sparks).collect();
-        Self { meshes, shell, hearth, exterior, stand, wood, twigs, proxy, wire, bulb, ornaments, garlands, toppers, items, hand, glasses, tree, bulbs: string.bulbs, hang_order, bounds, sparks }
+        Self { meshes, shell, hearth, exterior, stand, wood, twigs, proxy, wire, bulb, ornaments, garlands, toppers, items, hand, glasses, tree, bulbs: string.bulbs, hang_order, bulb_order, bounds, sparks }
     }
 
     pub fn item_bounds(&self, item: usize) -> (Vec3, Vec3) {
@@ -151,6 +154,34 @@ impl Library {
     pub fn is_traced(&self, mesh: usize) -> bool {
         mesh != self.exterior
     }
+}
+
+/// Farthest-point order over bulbs, leaning towards the side of the tree that
+/// faces the room and away from the very top and bottom.
+fn spread(sites: &[Site], bias: f32) -> Vec<usize> {
+    let room = vec3(-0.5, 0.0, 1.0).normalize();
+    let facing = |s: &Site| vec3(s.pos.x, 0.0, s.pos.z).normalize_or(Vec3::Z).dot(room);
+    let height = |s: &Site| 1.0 - ((s.pos.y - 1.25) / 0.9).powi(2).min(1.0);
+    let mut best = vec![f32::MAX; sites.len()];
+    let mut order = Vec::with_capacity(sites.len());
+    let mut next = (0..sites.len()).max_by(|a, b| (facing(&sites[*a]) + height(&sites[*a])).total_cmp(&(facing(&sites[*b]) + height(&sites[*b])))).unwrap_or(0);
+    while order.len() < sites.len() {
+        order.push(next);
+        best[next] = -1.0;
+        for (i, s) in sites.iter().enumerate() {
+            if best[i] >= 0.0 {
+                best[i] = best[i].min(s.pos.distance(sites[next].pos));
+            }
+        }
+        // Bulbs pointing out of the tree, not into the branches, read best.
+        let outward = |s: &Site| s.out.dot(vec3(s.pos.x, 0.0, s.pos.z).normalize_or(Vec3::Z)).clamp(0.0, 1.0);
+        let score = |i: usize| best[i] * (1.0 + bias * facing(&sites[i])) * (0.6 + 0.4 * height(&sites[i])) * (0.25 + 0.75 * outward(&sites[i]));
+        match (0..sites.len()).filter(|i| best[*i] >= 0.0).max_by(|a, b| score(*a).total_cmp(&score(*b))) {
+            Some(i) => next = i,
+            None => break,
+        }
+    }
+    order
 }
 
 /// Greedy farthest-point ordering that favours the side facing the room.
@@ -271,6 +302,8 @@ pub struct Decor {
     pub lights: LightMode,
     #[serde(default)]
     pub bulbs: BulbKind,
+    #[serde(default)]
+    pub fill: SessionFill,
     /// The tree's string can be switched off on its own.
     #[serde(default = "yes")]
     pub tree_lit: bool,
@@ -309,6 +342,33 @@ impl LightMode {
             LightMode::Fade => "Colours swell and fade in slow waves.",
             LightMode::Blink => "Alternate bulbs blink on and off.",
             LightMode::Twinkle => "Bulbs sparkle at random.",
+        }
+    }
+}
+
+/// How sessions are spread over the bulbs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SessionFill {
+    /// Every bulb belongs to a session; sessions repeat to fill the string.
+    #[default]
+    Fill,
+    /// One bulb per session and nothing more; a session waiting for you
+    /// blinks fast.
+    OneEach,
+}
+
+impl SessionFill {
+    pub const ALL: [SessionFill; 2] = [SessionFill::Fill, SessionFill::OneEach];
+    pub fn label(self) -> &'static str {
+        match self {
+            SessionFill::Fill => "Fill the tree",
+            SessionFill::OneEach => "One light each",
+        }
+    }
+    pub fn describe(self) -> &'static str {
+        match self {
+            SessionFill::Fill => "Every bulb belongs to a session, repeated across the whole tree.",
+            SessionFill::OneEach => "Only your sessions decorate the tree: one bulb and one ornament each, so it fills up as you open more. A session waiting for you blinks fast.",
         }
     }
 }
@@ -400,6 +460,7 @@ impl Default for Decor {
             bulb_size: 1.0,
             lights: LightMode::Sessions,
             bulbs: BulbKind::default(),
+            fill: SessionFill::default(),
             tree_lit: true,
         }
     }
@@ -463,6 +524,7 @@ impl ProjectColors {
 pub struct Lighting {
     /// Session index per bulb.
     bulb_owner: Vec<Option<usize>>,
+    pub fill: SessionFill,
     /// Session index, bough tip and world position per session ornament.
     ornaments: Vec<SessionOrnament>,
 }
@@ -474,21 +536,35 @@ struct SessionOrnament {
 }
 
 impl Lighting {
-    pub fn new(sessions: usize) -> Self {
-        // Golden-ratio steps mix every session's colour over the whole tree.
-        let bulb_owner = (0..BULB_COUNT)
-            .map(|i| (sessions > 0).then(|| ((i as f64 * 0.618_033_988_75).fract() * sessions as f64) as usize))
-            .collect();
-        let copies = match sessions {
-            0..=8 => 3,
-            9..=24 => 2,
+    /// `picks` says which place in `bulb_order` each session has, for `OneEach`.
+    pub fn new(sessions: usize, fill: SessionFill, bulb_order: &[usize], picks: &[usize]) -> Self {
+        let bulb_owner = match fill {
+            // Golden-ratio steps mix every session's colour over the whole tree.
+            SessionFill::Fill => (0..BULB_COUNT)
+                .map(|i| (sessions > 0).then(|| ((i as f64 * 0.618_033_988_75).fract() * sessions as f64) as usize))
+                .collect(),
+            // The best-placed bulbs, one per session, in the order they arrived.
+            SessionFill::OneEach => {
+                let mut owner = vec![None; BULB_COUNT];
+                for (s, &k) in picks.iter().take(sessions).enumerate() {
+                    if let Some(&b) = bulb_order.get(k) {
+                        owner[b] = Some(s);
+                    }
+                }
+                owner
+            }
+        };
+        let copies = match (fill, sessions) {
+            (SessionFill::OneEach, _) => 1,
+            (_, 0..=8) => 3,
+            (_, 9..=24) => 2,
             _ => 1,
         };
         let ornaments = (0..sessions * copies)
             .take(ORNAMENT_SLOTS)
             .map(|k| SessionOrnament { session: k % sessions.max(1), tip: k })
             .collect();
-        Self { bulb_owner, ornaments }
+        Self { bulb_owner, fill, ornaments }
     }
 }
 
@@ -517,6 +593,37 @@ pub fn bulb_level(state: State, t: f32, phase: f32, along: f32) -> f32 {
         State::Done => 0.82,
         State::Ended => 0.07,
     }
+}
+
+/// Keeps each session on the same bulb for as long as it is open: sessions
+/// already placed stay put, newcomers take the best free place.
+#[derive(Default)]
+pub struct Seats(HashMap<String, usize>);
+
+impl Seats {
+    pub fn assign(&mut self, sessions: &[Session]) -> Vec<usize> {
+        self.0.retain(|id, _| sessions.iter().any(|s| &s.id == id));
+        let mut taken: Vec<usize> = self.0.values().copied().collect();
+        sessions
+            .iter()
+            .map(|s| {
+                *self.0.entry(s.id.clone()).or_insert_with(|| {
+                    let free = (0..).find(|k| !taken.contains(k)).unwrap_or(0);
+                    taken.push(free);
+                    free
+                })
+            })
+            .collect()
+    }
+}
+
+/// A single bulb asking for you: quick, hard flashes. Kept under three a
+/// second, the limit for flashing content.
+pub fn urgent_level(t: f32) -> f32 {
+    let f = (t * 2.6).fract();
+    // Fast on, a touch slower off, like a filament.
+    let on = (f / 0.04).min(1.0).min(((0.5 - f) / 0.07).clamp(0.0, 1.0));
+    0.03 + 3.2 * on
 }
 
 /// Session-ornament shape by state, so status reads even in a still frame.
@@ -556,7 +663,14 @@ pub fn instances(lib: &Library, decor: &Decor, lighting: &Lighting, sessions: &[
     out.push(proxy);
     for (i, b) in lib.bulbs.iter().enumerate() {
         let q = Quat::from_rotation_arc(Vec3::Y, b.out);
-        let xf = base * Affine3A::from_scale_rotation_translation(Vec3::splat(decor.bulb_size), q, b.pos);
+        // A session's only bulb is drawn a little larger, so it is easy to find.
+        let single = lighting.fill == SessionFill::OneEach;
+        let own = single && lighting.bulb_owner.get(i).copied().flatten().is_some();
+        // With one light each, the string carries only the sessions' bulbs.
+        if single && !own {
+            continue;
+        }
+        let xf = base * Affine3A::from_scale_rotation_translation(Vec3::splat(decor.bulb_size * if own { 1.3 } else { 1.0 }), q, b.pos);
         out.push(Draw::new(lib.bulb + index_of(&BulbKind::ALL, decor.bulbs), xf).mask(MASK_BULB).slot(i));
     }
 
@@ -585,7 +699,9 @@ pub fn instances(lib: &Library, decor: &Decor, lighting: &Lighting, sessions: &[
         }
     }
     let (kinds, tints) = decor.ornaments.palette();
-    if !kinds.is_empty() {
+    // With one light each, only sessions (and what you hung yourself) decorate
+    // the tree, so it fills up as more sessions open.
+    if !kinds.is_empty() && lighting.fill == SessionFill::Fill {
         for order in 0..lib.hang_order.len().min(128) {
             if taken[order] {
                 continue;
@@ -647,16 +763,25 @@ pub fn slots(lib: &Library, decor: &Decor, lighting: &Lighting, sessions: &[Sess
         let pos = TREE_POS + b.pos + b.out * decor.bulbs.reach() * decor.bulb_size;
         let phase = (i as f32 * 0.754_877_7).fract();
         let owner = lighting.bulb_owner.get(i).copied().flatten().and_then(|o| Some((o, sessions.get(o)?)));
+        let single = lighting.fill == SessionFill::OneEach;
         let c = match (decor.lights, owner) {
+            // With one light each, a waiting session flashes to get attention.
+            (_, Some((o, s))) if single && s.state == State::Waiting => tint(s) * emphasis(o, urgent_level(t + phase * 0.05)),
+            // A dedicated bulb always shows its session, whatever the pattern.
+            (_, Some((o, s))) if single => tint(s) * emphasis(o, bulb_level(s.state, t, phase, i as f32).max(0.25)),
             (LightMode::Sessions, Some((o, s))) => tint(s) * emphasis(o, bulb_level(s.state, t, phase, i as f32)),
             // A chosen session shows its own colour whatever the mode.
             (_, Some((o, s))) if chosen(o) => tint(s) * emphasis(o, 1.0),
             (mode, Some((o, _))) => classic_bulb(mode, i, t) * emphasis(o, 1.0),
+            // Only the sessions' own bulbs are lit.
+            (LightMode::Sessions, None) if single && !sessions.is_empty() => Vec3::ZERO,
             // Nobody is working: leave the tree softly lit.
             (LightMode::Sessions, None) => Vec3::from(PALETTE[7].1) * 0.55,
             (mode, None) => classic_bulb(mode, i, t),
         };
-        let power = if owner.is_some_and(|(o, _)| chosen(o)) { 2.0 } else { 1.0 };
+        let urgent = single && owner.is_some_and(|(_, s)| s.state == State::Waiting);
+        // A lone session bulb lights more of the branches around it.
+        let power = if owner.is_some_and(|(o, _)| chosen(o)) { 2.0 } else if urgent { 2.6 } else if single { 1.7 } else { 1.0 };
         let c = if decor.tree_lit { decor.bulbs.shade(c) } else { Vec3::ZERO };
         out.push(GpuSlot { pos: pos.extend(decor.bulbs.radius() * decor.bulb_size).into(), col: c.extend(power).into() });
     }
@@ -908,7 +1033,7 @@ mod tests {
     #[test]
     fn every_session_gets_bulbs_and_an_ornament() {
         for n in [1, 5, 18, 30, 48] {
-            let l = Lighting::new(n);
+            let l = Lighting::new(n, SessionFill::Fill, &[], &[]);
             for s in 0..n {
                 let bulbs = l.bulb_owner.iter().filter(|o| **o == Some(s)).count();
                 assert!(bulbs >= BULB_COUNT / n - 3, "session {s} of {n} has {bulbs} bulbs");
@@ -919,7 +1044,7 @@ mod tests {
 
     #[test]
     fn no_sessions_still_lights_the_tree() {
-        assert!(Lighting::new(0).bulb_owner.iter().all(Option::is_none));
+        assert!(Lighting::new(0, SessionFill::Fill, &[], &[]).bulb_owner.iter().all(Option::is_none));
     }
 
     #[test]
@@ -983,7 +1108,7 @@ mod tests {
         let sessions = demo_sessions();
         let mut colors = ProjectColors::default();
         colors.assign(&sessions);
-        let lighting = Lighting::new(sessions.len());
+        let lighting = Lighting::new(sessions.len(), SessionFill::Fill, &lib.bulb_order, &[]);
         let ended = sessions.iter().position(|s| s.state == State::Ended).unwrap();
         for mode in [LightMode::Sessions, LightMode::Twinkle] {
             let decor = Decor { lights: mode, ..Decor::default() };
@@ -997,6 +1122,78 @@ mod tests {
             // Even a closed session, normally the dimmest, beats every other bulb.
             assert!(mine > 1.5 * others, "{mode:?}: {mine} vs {others}");
         }
+    }
+
+    #[test]
+    fn one_light_each_lights_exactly_the_sessions() {
+        let lib = Library::build();
+        let sessions = demo_sessions();
+        let mut colors = ProjectColors::default();
+        colors.assign(&sessions);
+        let picks = Seats::default().assign(&sessions);
+        let lighting = Lighting::new(sessions.len(), SessionFill::OneEach, &lib.bulb_order, &picks);
+        for s in 0..sessions.len() {
+            assert_eq!(lighting.bulb_owner.iter().filter(|o| **o == Some(s)).count(), 1, "session {s}");
+        }
+        assert!(lighting.ornaments.len() == sessions.len(), "one ornament each, too");
+        let decor = Decor { fill: SessionFill::OneEach, ..Decor::default() };
+        let mut out = vec![];
+        slots(&lib, &decor, &lighting, &sessions, &colors, 2.0, None, &mut out);
+        let lit = out[..BULB_COUNT].iter().filter(|s| s.col[..3].iter().any(|c| *c > 0.0)).count();
+        // Closed sessions glow very dimly, but every session's bulb is on and nothing else is.
+        assert_eq!(lit, sessions.len());
+    }
+
+    #[test]
+    fn one_light_each_grows_with_the_sessions() {
+        let lib = Library::build();
+        let all = demo_sessions();
+        let mut colors = ProjectColors::default();
+        colors.assign(&all);
+        let decor = Decor { fill: SessionFill::OneEach, ..Decor::default() };
+        let count = |n: usize| {
+            let sessions = &all[..n];
+            let picks = Seats::default().assign(sessions);
+            let lighting = Lighting::new(n, SessionFill::OneEach, &lib.bulb_order, &picks);
+            let draws = instances(&lib, &decor, &lighting, sessions, &colors);
+            let bulbs = draws.iter().filter(|d| (lib.bulb..lib.bulb + BulbKind::ALL.len()).contains(&d.mesh)).count();
+            let ornaments = draws.iter().filter(|d| (lib.ornaments..lib.ornaments + Ornament::ALL.len()).contains(&d.mesh)).count();
+            (bulbs, ornaments)
+        };
+        assert_eq!(count(0), (0, 0), "no sessions, nothing on the tree");
+        assert_eq!(count(3), (3, 3));
+        assert_eq!(count(18), (18, 18));
+        // Filling the tree keeps the full string and the decorative set.
+        let full = Lighting::new(3, SessionFill::Fill, &lib.bulb_order, &[]);
+        let draws = instances(&lib, &Decor::default(), &full, &all[..3], &colors);
+        assert_eq!(draws.iter().filter(|d| (lib.bulb..lib.bulb + BulbKind::ALL.len()).contains(&d.mesh)).count(), BULB_COUNT);
+    }
+
+    #[test]
+    fn sessions_keep_their_bulb_when_others_leave() {
+        let mut sessions = demo_sessions();
+        let mut seats = Seats::default();
+        let before = seats.assign(&sessions);
+        let (third, its_seat) = (sessions[3].id.clone(), before[3]);
+        sessions.remove(1);
+        let after = seats.assign(&sessions);
+        let i = sessions.iter().position(|s| s.id == third).unwrap();
+        assert_eq!(after[i], its_seat, "unmoved by the session that left");
+        // A newcomer takes the freed place, the best one available.
+        let mut newcomer = sessions[0].clone();
+        newcomer.id = "new".into();
+        sessions.push(newcomer);
+        assert_eq!(*seats.assign(&sessions).last().unwrap(), before[1]);
+    }
+
+    #[test]
+    fn a_waiting_session_flashes_fast_but_safely() {
+        let levels: Vec<f32> = (0..600).map(|k| urgent_level(k as f32 / 600.0 * 2.0)).collect();
+        let flashes = levels.windows(2).filter(|w| w[0] < 1.0 && w[1] >= 1.0).count();
+        // 2.6 a second: five or six starts in any two-second window.
+        assert!((5..=6).contains(&flashes), "{flashes} flashes in two seconds");
+        assert!(levels.iter().cloned().fold(f32::MAX, f32::min) < 0.1);
+        assert!(levels.iter().cloned().fold(0.0, f32::max) > 3.0, "brighter than any other state");
     }
 
     #[test]

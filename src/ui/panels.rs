@@ -344,8 +344,13 @@ fn choices<T: Copy + PartialEq>(ui: &mut Ui, title: &str, all: &[T], current: T,
 
 fn tree_tab(ui: &mut Ui, core: &mut Core) {
     let d = core.settings.decor.clone();
-    choices(ui, "Lights", &world::LightMode::ALL, d.lights, world::LightMode::label, |v| core.change(|d| d.lights = v));
-    theme::caption(ui, d.lights.describe());
+    choices(ui, "Sessions on the tree", &world::SessionFill::ALL, d.fill, world::SessionFill::label, |v| core.change(|d| d.fill = v));
+    theme::caption(ui, d.fill.describe());
+    // With one light each every bulb is a session's, so patterns have nothing to drive.
+    ui.add_enabled_ui(d.fill == world::SessionFill::Fill, |ui| {
+        choices(ui, "Lights", &world::LightMode::ALL, d.lights, world::LightMode::label, |v| core.change(|d| d.lights = v));
+    });
+    theme::caption(ui, if d.fill == world::SessionFill::Fill { d.lights.describe() } else { "Patterns apply when the tree is filled." });
     choices(ui, "Bulbs", &crate::scene::tree::BulbKind::ALL, d.bulbs, crate::scene::tree::BulbKind::label, |v| core.change(|d| d.bulbs = v));
     choices(ui, "Star", &Topper::ALL, d.topper, Topper::label, |v| core.change(|d| d.topper = v));
     choices(ui, "Garland", &Garland::ALL, d.garland, Garland::label, |v| core.change(|d| d.garland = v));

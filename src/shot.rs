@@ -49,10 +49,14 @@ pub fn run(args: &HashMap<String, String>) -> Result<()> {
     if let Some(k) = args.get("only") {
         decor.placed = vec![world::Placed::new(k, vec3(0.0, if num("y", 0.0) > 0.0 { num("y", 0.0) } else { 0.0 }, 0.9), num("yaw", 20.0), num("tint", 0.0) as usize)];
     }
-    let sessions = if args.contains_key("none") { vec![] } else { demo_sessions() };
+    let mut sessions = if args.contains_key("none") { vec![] } else { demo_sessions() };
+    if let Some(n) = args.get("count").and_then(|n| n.parse().ok()) {
+        sessions.truncate(n);
+    }
     let mut colors = ProjectColors::default();
     colors.assign(&sessions);
-    let lighting = Lighting::new(sessions.len());
+    let picks = world::Seats::default().assign(&sessions);
+    let lighting = Lighting::new(sessions.len(), decor.fill, &lib.bulb_order, &picks);
     r.set_scene(&world::instances(&lib, &decor, &lighting, &sessions, &colors));
 
     let env = EnvSettings {

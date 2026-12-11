@@ -30,7 +30,7 @@ Neither camera can leave the room. Walls, the chimney, the tree and the furnitur
 
 ## Reading the tree
 
-Every running Claude Code session gets a share of the bulbs, spread over the whole tree, and at least one ornament.
+By default, every running Claude Code session gets a share of the bulbs, spread over the whole tree, and at least one ornament. If you would rather see exactly one light per session, switch to [One light each](#one-light-each).
 
 - **Colour** tells you the project. Every session in the same repository shares a colour, worktrees included. You can change a project's colour in [Settings](#settings).
 - **What a bulb does** tells you the state:
@@ -48,6 +48,20 @@ Every running Claude Code session gets a share of the bulbs, spread over the who
 The ornaments change shape with state too, so you can read it in a still picture: banded for waiting, snowflake for running, swirl for monitoring and background work, plain glass for done, and matte for closed.
 
 If no sessions are open, the tree glows warm white.
+
+### One light each
+
+In the tree menu, **Sessions on the tree** chooses how sessions use the string:
+
+- **Fill the tree** (the default): every bulb belongs to a session, and sessions repeat until the string is full.
+- **One light each**: only your sessions decorate the tree. Each open session hangs one bulb and one ornament, and nothing else goes on the string. With two sessions the tree is nearly bare; with twenty it is full of lights. The star, the garland and any ornaments you hung by hand stay up either way.
+
+In One light each:
+
+- A session **waiting for you blinks fast**: 2.6 flashes a second, below the three-a-second limit for flashing content. It is brighter than any other bulb, so the one that needs you stands out across the room.
+- Session bulbs are drawn a little larger and placed where you can see them, on the side of the tree facing the room and pointing outwards.
+- Each session keeps its bulb and ornament until it closes, so you can learn where yours are. A new session takes the best free spot.
+- **Lights** patterns are switched off, since every bulb shows a session.
 
 ## Sessions
 
@@ -113,7 +127,8 @@ Hold E at the tree, or open **Decorate → Tree** in free camera:
 
 ![The tree menu](images/tree-menu-annotated.jpg)
 
-1. **Lights**, the pattern of the bulbs:
+1. **Sessions on the tree**: **Fill the tree** or **One light each**. See [One light each](#one-light-each).
+2. **Lights**, the pattern of the bulbs:
    - **Sessions**: each bulb shows its session, as described above.
    - **White**: warm white, steady.
    - **Multicolor**: classic red, green, blue, amber and pink, steady.
@@ -122,17 +137,17 @@ Hold E at the tree, or open **Decorate → Tree** in free camera:
    - **Twinkle**: bulbs sparkle at random.
 
    In every pattern except Sessions, the ornaments still show your sessions, and pointing at one still lights up its bulbs.
-2. **Bulbs**, the kind of bulb on the string:
+3. **Bulbs**, the kind of bulb on the string:
    - **Glass incandescent**: faceted coloured glass around a hot, warm filament.
    - **Glass LED**: the same glass, with purer colour and a sharp point of light.
    - **Large bulbs**: big painted ceramic bulbs that glow evenly.
    - **Small bulbs**: mini lights.
    - **Glass bulbs**: clear globes with a visible filament.
    - **Frosted bulbs**: frosted globes with a soft, even glow.
-3. **Star**: Moravian star, glowing star, crystal snowflake, velvet bow, or none.
-4. **Garland**: gold beads, popcorn and cranberry, tartan ribbon, tinsel, or none.
-5. **Ornaments around your sessions**: the decorative set that fills the rest of the tree.
-6. **Hang one yourself**: pick a shape and a colour, then click a branch to hang it. Click it again to take it down.
+4. **Star**: Moravian star, glowing star, crystal snowflake, velvet bow, or none.
+5. **Garland**: gold beads, popcorn and cranberry, tartan ribbon, tinsel, or none.
+6. **Ornaments around your sessions**: the decorative set that fills the rest of the tree.
+7. **Hang one yourself**: pick a shape and a colour, then click a branch to hang it. Click it again to take it down.
 
 ## Lights
 
