@@ -38,7 +38,7 @@ pub fn demo_sessions() -> Vec<Session> {
                 state,
                 waiting_for: (state == Waiting).then(|| "Which list is the source of truth?".into()),
                 model: Some("claude-opus-5-5".into()),
-                entrypoint: "cli".into(),
+                entrypoint: if i == 7 { "claude-desktop" } else { "cli" }.into(),
                 last_prompt: Some(format!("{title}, and let me know when it is ready.")),
                 last_action: Some(action.into()),
                 background: match state {
@@ -53,8 +53,10 @@ pub fn demo_sessions() -> Vec<Session> {
                 started_at: now - (i + 1) * 1_900_000,
                 state_since: now - (i * 97_000) % 2_400_000,
                 host: None,
-                in_orca_worktree: false,
-                desktop_id: None,
+                // Closed ones sit in an Orca worktree, and one came from Claude
+                // Desktop, so the card shows every way to open a session.
+                in_orca_worktree: state == Ended,
+                desktop_id: (i == 7).then(|| format!("local_demo-{i:02}")),
             }
         })
         .collect()

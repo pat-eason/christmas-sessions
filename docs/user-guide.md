@@ -13,6 +13,7 @@
 - [Cinematic](#cinematic)
 - [Keyboard and mouse](#keyboard-and-mouse)
 - [Settings](#settings)
+  - [Looks](#looks)
 
 ## Getting around
 
@@ -71,14 +72,20 @@ Click to keep the card open:
 
 ![The session card, open over the tree](images/session-card-annotated.jpg)
 
-1. Title and project. The coloured dot is the project's bulb colour.
-2. State, and how long it has been in it. A waiting session also shows its question.
-3. **Open in Orca** switches Orca to the tab the session is running in. For a closed session it reads **Resume in Orca** and opens a new tab in the same folder. It only appears when Orca is installed.
-4. **Open in Terminal** opens the session in Terminal.app. What it does depends on the session:
-   - A closed session resumes.
-   - A background session attaches, and keeps running when you close the window.
-   - A session still running somewhere else opens as a copy (`--fork-session`), so you never have two windows typing into the same conversation. The button says so: **Open a copy in Terminal**.
-5. The session's bulbs, lit up.
+1. Title and project. The coloured dot is the project's bulb colour, and the branch follows the project name.
+2. State, and how long it has been in it. A waiting session also shows its question. Below that: your last prompt, what it did last, any background tasks, and the model, turns and tokens. Sessions started in Claude Desktop say **desktop app**.
+3. **Orca**, only when Orca is installed:
+   - **Open in Orca** switches Orca to the tab the session is running in.
+   - **Resume in Orca** opens a closed session in a new Orca tab. It only appears when the session's folder is inside a worktree Orca manages, since Orca can't open a tab anywhere else.
+4. **Claude**, only when Claude Desktop is installed:
+   - **Open in Claude** shows a session that Claude Desktop started, in Desktop.
+   - **Resume in Claude** brings a closed terminal session into Claude Desktop and carries on there.
+   - A terminal session that is still running gets no Claude button, so it never runs in two places at once.
+5. **Terminal** opens the session in Terminal.app. What it does depends on the session:
+   - **Resume in Terminal**: a closed session picks up where it left off.
+   - **Open in Terminal**: a background session attaches, and keeps running when you close the window.
+   - **Open a copy in Terminal**: a session still running somewhere else opens as a copy (`--fork-session`), so you never have two windows typing into the same conversation.
+6. The session's bulbs, lit up. **Close** puts the card away.
 
 The **Sessions** list in the menu shows every session grouped by state. Hover a row to light its bulbs; click it to open its card. In free camera the view also flies to its ornament.
 
@@ -89,8 +96,10 @@ Walk up to something and look at it. If you can use it, a prompt appears under t
 ![First person, looking at the tree](images/first-person-annotated.jpg)
 
 1. The crosshair.
-2. **Hold E** opens that thing's menu. The key fills up while you hold it.
+2. **Hold E** opens that thing's menu. The ring around the key fills as you hold it, and the menu opens when it is full.
 3. **Tap E** does the quick thing, when there is one.
+
+When the crosshair is on a bulb or ornament, a third line, **Click: Open this session**, opens its [card](#sessions).
 
 | Walk up to | Tap E | Hold E |
 | --- | --- | --- |
@@ -108,7 +117,7 @@ Press **E** or **Esc** to close a menu and go back to looking around.
 
 ## The menu
 
-Press **Esc** to show or hide the menu at the bottom. If a card, menu or placement is open, Esc closes that first.
+Press **Esc** to show or hide the menu at the bottom. If a card, menu or placement is open, Esc closes that first. While the menu is up, the room behind it blurs and darkens a little, so the menu is easier to read.
 
 ![The menu at the bottom of the screen, with the Sessions list open](images/free-camera-annotated.jpg)
 
@@ -146,8 +155,12 @@ Hold E at the tree, or open **Decorate → Tree** in free camera:
    - **Frosted bulbs**: frosted globes with a soft, even glow.
 4. **Star**: Moravian star, glowing star, crystal snowflake, velvet bow, or none.
 5. **Garland**: gold beads, popcorn and cranberry, tartan ribbon, tinsel, or none.
-6. **Ornaments around your sessions**: the decorative set that fills the rest of the tree.
-7. **Hang one yourself**: pick a shape and a colour, then click a branch to hang it. Click it again to take it down.
+6. **Ornaments around your sessions**: the decorative set that fills the rest of the tree: classic red and gold, vintage glass, emerald and champagne, frost and silver, or sessions only.
+
+Scroll the menu for two more:
+
+- **Bulb size**: how big the bulbs are.
+- **Hang one yourself**: pick a shape and a colour, then click a branch to hang it. Click it again to take it down.
 
 ## Lights
 
@@ -249,14 +262,33 @@ Press **→** or **Space** for the next shot. Press **Esc** or **C** to stop.
 
 Open **Settings** from the menu:
 
+![The Settings panel](images/settings-annotated.jpg)
+
 - **Sound** and its volume: fire crackle, and sounds that follow the weather. Heavy snow brings wind and snow tapping on the roof, light snow a gentler wind and fewer taps, overcast a muted breeze, and a clear sky is quiet.
 - **Soft focus while exploring**: shallow depth of field in free camera.
+- **Keep recently closed sessions, dimmed**: show sessions closed in the last six hours.
 - **Head bob while walking**: turn it off if motion bothers you.
 - **Hands**: the skin tone of the hand that takes your glasses off.
-- **Keep recently closed sessions, dimmed**: show sessions closed in the last six hours.
 - **Show made-up sessions**: hide your real work, for screen sharing.
-- **Picture**: **Auto** holds 60 frames a second by adjusting resolution. **Cooler** uses less power. **Sharper** always renders at full size.
-- **Project lights**: pick a colour for each project.
+- **Look** (1): the typeface and colours of every menu, card and prompt. See [Looks](#looks).
+- **Picture** (2): **Auto** holds 60 frames a second by adjusting resolution. **Cooler** uses less power. **Sharper** always renders at full size.
+- **Project lights** (3): pick a colour for each project.
+- A reminder of the keys for the mode you are in.
 - **Restore the original room**: put everything back as it started. Undo brings your room back.
 
 The app remembers everything between launches: your room, the tree, the weather, the time of day, the camera mode and your settings.
+
+### Looks
+
+**Look** changes how everything drawn over the room looks. It doesn't change the room itself.
+
+| Look | What it is like |
+| --- | --- |
+| **Frosted** (the default) | Ice-blue panels with a candy-stripe trim, glossy buttons, and switches and keys that spring when you use them. Headings in Mountains of Christmas, text in Fredoka. |
+| **Evergreen** | Pine-green glass and brass, with serif headings. |
+| **Velvet** | Cranberry glass and champagne, all serif and high contrast. |
+| **Frost** | Midnight glass and lingonberry, all geometric sans. |
+| **Hearth** | Espresso glass and candle flame, with a slab-like serif throughout. |
+| **Original** | The app's first look: smoked amber glass. |
+
+In every look, panels, menus and the bar at the bottom ease in when they open and ease out when they close.
