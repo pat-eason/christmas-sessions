@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per PR (newer pushes cancel older ones); every main push runs to completion.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test
+    # Apple silicon runner: the app targets macOS on Apple silicon. Tests that need a
+    # ray-tracing GPU skip themselves when the runner's virtual GPU cannot trace rays.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked --all-targets
+      - name: Test
+        run: cargo test --locked
+
+  release:
+    name: Build and release
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+
+      - name: Bundle the app
+        run: ./scripts/bundle.sh
+
+      - name: Package
+        id: package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+          zip="Christmas-Sessions-${tag}-macos-arm64.zip"
+          # ditto keeps the bundle's symlinks, permissions and signature intact.
+          ditto -c -k --sequesterRsrc --keepParent "dist/Christmas Sessions.app" "$zip"
+          shasum -a 256 "$zip" > "$zip.sha256"
+          {
+            echo "tag=$tag"
+            echo "zip=$zip"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          short_sha=${GITHUB_SHA::7}
+          notes=$(cat <<EOF
+          Built from ${short_sha} on main.
+
+          Download \`${ZIP}\`, unzip it, and move **Christmas Sessions.app** into Applications.
+          Requires a Mac with Apple silicon running macOS 13 or newer.
+
+          The app is not notarized, so macOS blocks it on first launch. Either right-click it and
+          choose **Open**, or run:
+
+              xattr -dr com.apple.quarantine "/Applications/Christmas Sessions.app"
+          EOF
+          )
+          gh release create "$TAG" "$ZIP" "$ZIP.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "Christmas Sessions ${TAG}" \
+            --notes "$notes" \
+            --latest
