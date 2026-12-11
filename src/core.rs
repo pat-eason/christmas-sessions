@@ -2,7 +2,7 @@
 //! screen and in headless screenshots.
 
 use crate::{
-    audio::Audio,
+    audio::{Ambience, Audio},
     camera::{Camera, Reel},
     env::{Environment, Sky},
     render::{self, Frame, Renderer, types::{Draw, GpuLight, GpuSlot, NEAR, View}},
@@ -221,7 +221,7 @@ impl Core {
         let (sky, unrest) = self.env.step(&self.settings.env, self.time, dt);
         if let Some(a) = &mut self.audio {
             let volume = if self.settings.sound { self.settings.volume } else { 0.0 };
-            a.set(volume, sky.fire_level, sky.snow * 0.8);
+            a.set(volume, sky.fire_level, Ambience::of(sky.cover, sky.snow));
         }
         self.refresh_scene();
         let focus = self.hover.or(self.list_hover).or_else(|| self.pinned_index());

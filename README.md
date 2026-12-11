@@ -56,7 +56,7 @@ Rust with [wgpu](https://wgpu.rs) for graphics and [egui](https://github.com/emi
 | `src/player.rs`, `src/camera.rs` | First-person walking and the free camera; neither can leave the room |
 | `src/stations.rs` | What you can walk up to and use with E |
 | `src/ui/` | Menus, the session card, the HUD |
-| `src/audio.rs` | Synthesised fire crackle and wind |
+| `src/audio.rs` | Synthesised fire crackle and weather sounds: wind, a breeze, snow tapping on the roof |
 
 To add something to the decorating catalog, write a function in `src/scene/catalog.rs` that builds its model, and list it in `ITEMS`.
 

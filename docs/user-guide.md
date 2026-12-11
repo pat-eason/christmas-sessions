@@ -249,7 +249,7 @@ Press **→** or **Space** for the next shot. Press **Esc** or **C** to stop.
 
 Open **Settings** from the menu:
 
-- **Sound** and its volume: fire crackle, and wind in heavy snow.
+- **Sound** and its volume: fire crackle, and sounds that follow the weather. Heavy snow brings wind and snow tapping on the roof, light snow a gentler wind and fewer taps, overcast a muted breeze, and a clear sky is quiet.
 - **Soft focus while exploring**: shallow depth of field in free camera.
 - **Head bob while walking**: turn it off if motion bothers you.
 - **Hands**: the skin tone of the hand that takes your glasses off.

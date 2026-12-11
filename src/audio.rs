@@ -1,15 +1,44 @@
-//! Synthesised fireplace: no samples, just filtered noise and small pops.
+//! Synthesised fireplace and weather: no samples, just filtered noise and
+//! small pops.
 
 use anyhow::{Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering::Relaxed}};
 
-/// Levels the app sets and the audio thread reads.
+/// How loud each weather layer is, 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ambience {
+    /// Gusting storm wind.
+    pub wind: f32,
+    /// Soft breeze heard through the walls.
+    pub breeze: f32,
+    /// Snow tapping on the roof.
+    pub taps: f32,
+}
+
+impl Ambience {
+    /// Derived from the eased cloud cover and snowfall, so the sound rolls in
+    /// with the weather. Heavy snow: wind and taps. Light snow: lighter wind
+    /// and taps over a little breeze. Overcast: a muted breeze. Clear: quiet.
+    pub fn of(cover: f32, snow: f32) -> Self {
+        let snow = snow.clamp(0.0, 1.0);
+        let fall = snow.sqrt();
+        Self {
+            wind: fall * 0.8,
+            breeze: ((cover - 0.3) / 0.6).clamp(0.0, 1.0) * (1.0 - snow),
+            taps: fall,
+        }
+    }
+}
+
+/// Levels the app sets and the audio thread reads, as `f32` bits, each
+/// already multiplied by the volume.
 #[derive(Default)]
 pub struct Mix {
-    /// Fire strength times volume, as `f32` bits.
     fire: AtomicU32,
     wind: AtomicU32,
+    breeze: AtomicU32,
+    taps: AtomicU32,
 }
 
 pub struct Audio {
@@ -26,14 +55,14 @@ impl Audio {
         let mix = Arc::new(Mix::default());
         let shared = mix.clone();
         let channels = config.channels() as usize;
-        let mut synth = Fire::new(config.sample_rate() as f32);
+        let mut synth = Synth::new(config.sample_rate() as f32);
         let stream = device.build_output_stream(
             config.into(),
             move |out: &mut [f32], _: &_| {
-                let fire = f32::from_bits(shared.fire.load(Relaxed));
-                let wind = f32::from_bits(shared.wind.load(Relaxed));
+                let load = |a: &AtomicU32| f32::from_bits(a.load(Relaxed));
+                let levels = [load(&shared.fire), load(&shared.wind), load(&shared.breeze), load(&shared.taps)];
                 for frame in out.chunks_mut(channels) {
-                    let (l, r) = synth.sample(fire, wind);
+                    let (l, r) = synth.sample(levels);
                     for (i, s) in frame.iter_mut().enumerate() {
                         *s = match i { 0 => l, 1 => r, _ => 0.0 };
                     }
@@ -47,10 +76,12 @@ impl Audio {
     }
 
     /// `volume` zero suspends the stream, so a muted app uses no audio at all.
-    pub fn set(&mut self, volume: f32, fire: f32, snowfall: f32) {
-        self.mix.fire.store((volume * fire).to_bits(), Relaxed);
-        self.mix.wind.store((volume * snowfall).to_bits(), Relaxed);
-        let wanted = volume > 0.001 && (fire > 0.001 || snowfall > 0.001);
+    pub fn set(&mut self, volume: f32, fire: f32, weather: Ambience) {
+        let layers = [(&self.mix.fire, fire), (&self.mix.wind, weather.wind), (&self.mix.breeze, weather.breeze), (&self.mix.taps, weather.taps)];
+        for (slot, level) in layers {
+            slot.store((volume * level).to_bits(), Relaxed);
+        }
+        let wanted = volume > 0.001 && layers.iter().any(|(_, level)| *level > 0.001);
         if wanted != self.playing {
             let done = if wanted { self.stream.play() } else { self.stream.pause() };
             match done {
@@ -72,7 +103,22 @@ struct Pop {
     pan: f32,
 }
 
-struct Fire {
+impl Pop {
+    /// Noise burst through a damped resonator: a dry tick.
+    fn ring(&mut self, white: f32, dt: f32) -> f32 {
+        let f = 2.0 * (std::f32::consts::PI * (self.freq * dt).min(0.24)).sin();
+        let x = white * self.level;
+        self.b += f * self.a;
+        self.a += f * (x - self.b - 0.55 * self.a);
+        self.level *= self.decay;
+        self.a
+    }
+    fn done(&self) -> bool {
+        self.level < 1e-4 && self.a.abs() < 1e-4
+    }
+}
+
+struct Synth {
     rate: f32,
     seed: u32,
     rumble: [f32; 2],
@@ -83,14 +129,40 @@ struct Fire {
     pops: Vec<Pop>,
     wind: [f32; 2],
     howl: f32,
-    level: [f32; 2],
+    /// Two low-passed noise channels per side for the breeze.
+    breeze: [[f32; 2]; 2],
+    swell: f32,
+    swell_to: f32,
+    taps: Vec<Pop>,
+    /// The roof muffles the taps: one low-pass per side.
+    roof: [f32; 2],
+    /// Fire, wind, breeze and taps, gliding to their targets.
+    level: [f32; 4],
     /// Samples left in a burst of crackles.
     burst: f32,
 }
 
-impl Fire {
+impl Synth {
     fn new(rate: f32) -> Self {
-        Self { rate, seed: 0x1234_5678, rumble: [0.0; 2], hiss: 0.0, hiss_slow: 0.0, gust: 0.5, gust_to: 0.5, pops: Vec::with_capacity(24), wind: [0.0; 2], howl: 0.0, level: [0.0; 2], burst: 0.0 }
+        Self {
+            rate,
+            seed: 0x1234_5678,
+            rumble: [0.0; 2],
+            hiss: 0.0,
+            hiss_slow: 0.0,
+            gust: 0.5,
+            gust_to: 0.5,
+            pops: Vec::with_capacity(24),
+            wind: [0.0; 2],
+            howl: 0.0,
+            breeze: [[0.0; 2]; 2],
+            swell: 0.5,
+            swell_to: 0.5,
+            taps: Vec::with_capacity(32),
+            roof: [0.0; 2],
+            level: [0.0; 4],
+            burst: 0.0,
+        }
     }
     fn rnd(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
@@ -99,11 +171,12 @@ impl Fire {
         (self.seed >> 8) as f32 / (1 << 24) as f32
     }
 
-    fn sample(&mut self, fire: f32, wind: f32) -> (f32, f32) {
+    fn sample(&mut self, want: [f32; 4]) -> (f32, f32) {
         let dt = 1.0 / self.rate;
         // Glide to new levels so toggles never click.
-        self.level[0] += (fire - self.level[0]) * dt * 5.0;
-        self.level[1] += (wind - self.level[1]) * dt * 1.5;
+        for (level, (want, speed)) in self.level.iter_mut().zip(want.into_iter().zip([5.0, 1.5, 1.0, 1.5])) {
+            *level += (want - *level) * dt * speed;
+        }
         let white = self.rnd() * 2.0 - 1.0;
         if self.rnd() < dt * 0.7 {
             self.gust_to = 0.35 + 0.65 * self.rnd();
@@ -139,16 +212,11 @@ impl Fire {
         }
         let (mut l, mut r) = (bed, bed);
         for p in &mut self.pops {
-            // Noise burst through a damped resonator: a dry wooden tick.
-            let f = 2.0 * (std::f32::consts::PI * (p.freq * dt).min(0.24)).sin();
-            let x = white * p.level;
-            p.b += f * p.a;
-            p.a += f * (x - p.b - 0.55 * p.a);
-            p.level *= p.decay;
-            l += p.a * (1.0 - p.pan) * 1.5;
-            r += p.a * p.pan * 1.5;
+            let a = p.ring(white, dt);
+            l += a * (1.0 - p.pan) * 1.5;
+            r += a * p.pan * 1.5;
         }
-        self.pops.retain(|p| p.level > 1e-4 || p.a.abs() > 1e-4);
+        self.pops.retain(|p| !p.done());
 
         // Storm outside: band-passed noise with a wandering pitch.
         self.howl += (self.gust * 260.0 + 130.0 - self.howl) * dt * 0.8;
@@ -157,8 +225,50 @@ impl Fire {
         self.wind[0] += f * (white * 0.05 - self.wind[1] - 0.14 * self.wind[0]);
         let w = self.wind[0] * self.level[1] * (0.25 + self.gust) * 0.9;
 
+        // Breeze through the log walls: deep, slow, almost felt more than heard.
+        if self.rnd() < dt * 0.25 {
+            self.swell_to = 0.3 + 0.7 * self.rnd();
+        }
+        self.swell += (self.swell_to - self.swell) * dt * 0.6;
+        let mut breeze = [0.0; 2];
+        for (side, out) in breeze.iter_mut().enumerate() {
+            let noise = if side == 0 { white } else { self.rnd() * 2.0 - 1.0 };
+            let lp = &mut self.breeze[side];
+            lp[0] += (noise - lp[0]) * (dt * 380.0).min(1.0);
+            lp[1] += (lp[0] - lp[1]) * (dt * 520.0).min(1.0);
+            *out = lp[1] * 0.16 * self.swell * self.level[2];
+        }
+
+        // Snow landing on the roof: soft ticks scattered across it, muffled
+        // by the boards. Heavier snow means more of them, never louder ones.
+        if self.level[3] > 0.002 && self.taps.len() < 32 && self.rnd() < dt * 18.0 * self.level[3] {
+            let tap = Pop {
+                level: 0.006 + 0.03 * self.rnd().powi(3),
+                decay: (-dt * (700.0 + 900.0 * self.rnd())).exp(),
+                a: 0.0,
+                b: 0.0,
+                freq: 900.0 + 2400.0 * self.rnd(),
+                pan: 0.1 + 0.8 * self.rnd(),
+            };
+            self.taps.push(tap);
+        }
+        let mut tap = [0.0; 2];
+        for p in &mut self.taps {
+            let a = p.ring(white, dt);
+            tap[0] += a * (1.0 - p.pan);
+            tap[1] += a * p.pan;
+        }
+        self.taps.retain(|p| !p.done());
+        for (side, out) in tap.iter_mut().enumerate() {
+            self.roof[side] += (*out - self.roof[side]) * (dt * 9_000.0).min(1.0);
+            *out = self.roof[side] * 8.0 * self.level[3];
+        }
+
         let k = self.level[0] * 0.8;
-        ((l * k + w).clamp(-0.9, 0.9), (r * k + w).clamp(-0.9, 0.9))
+        (
+            (l * k + w + breeze[0] + tap[0]).clamp(-0.9, 0.9),
+            (r * k + w + breeze[1] + tap[1]).clamp(-0.9, 0.9),
+        )
     }
 }
 
@@ -167,12 +277,21 @@ mod tests {
     use super::*;
 
     fn rms(fire: f32, wind: f32) -> (f32, f32) {
-        let mut f = Fire::new(48_000.0);
+        measure([fire, wind, 0.0, 0.0])
+    }
+
+    fn weather(cover: f32, snow: f32) -> (f32, f32) {
+        let a = Ambience::of(cover, snow);
+        measure([0.0, a.wind, a.breeze, a.taps])
+    }
+
+    fn measure(levels: [f32; 4]) -> (f32, f32) {
+        let mut f = Synth::new(48_000.0);
         // Skip the fade-in.
-        (0..96_000).for_each(|_| drop(f.sample(fire, wind)));
+        (0..192_000).for_each(|_| { f.sample(levels); });
         let (mut sum, mut peak) = (0.0, 0f32);
         for _ in 0..480_000 {
-            let (l, r) = f.sample(fire, wind);
+            let (l, r) = f.sample(levels);
             assert!(l.is_finite() && r.is_finite());
             sum += l * l;
             peak = peak.max(l.abs());
@@ -196,5 +315,35 @@ mod tests {
     fn wind_stays_bounded() {
         let (level, peak) = rms(0.0, 1.0);
         assert!(level > 0.0005 && peak < 0.5, "rms {level} peak {peak}");
+    }
+
+    #[test]
+    fn weather_layers_follow_the_sky() {
+        let clear = Ambience::of(0.06, 0.0);
+        assert_eq!(clear, Ambience::default(), "clear is quiet");
+        let overcast = Ambience::of(0.92, 0.0);
+        assert!(overcast.breeze > 0.9 && overcast.wind == 0.0 && overcast.taps == 0.0);
+        let light = Ambience::of(0.62, 0.22);
+        let heavy = Ambience::of(1.0, 1.0);
+        assert!(light.wind > 0.0 && light.taps > 0.0 && light.wind < heavy.wind && light.taps < heavy.taps);
+    }
+
+    #[test]
+    fn weather_gets_louder_as_it_worsens() {
+        let clear = weather(0.06, 0.0).0;
+        let overcast = weather(0.92, 0.0).0;
+        let light = weather(0.62, 0.22).0;
+        let heavy = weather(1.0, 1.0).0;
+        assert!(clear < 1e-5, "clear {clear}");
+        assert!(overcast > 0.001, "overcast breeze is audible: {overcast}");
+        assert!(overcast < light && light < heavy, "overcast {overcast} light {light} heavy {heavy}");
+        assert!(heavy < 0.08, "heavy {heavy}");
+    }
+
+    #[test]
+    fn taps_are_light_ticks() {
+        let (level, peak) = measure([0.0, 0.0, 0.0, 1.0]);
+        assert!(level > 0.0003 && level < 0.02, "rms {level}");
+        assert!(peak > 3.0 * level && peak < 0.3, "peak {peak} vs rms {level}");
     }
 }
