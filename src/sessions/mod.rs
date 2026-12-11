@@ -111,6 +111,10 @@ pub struct Session {
     pub state_since: u64,
     /// Where the session lives, when it is still running.
     pub host: Option<Host>,
+    /// Its folder is inside a worktree Orca manages.
+    pub in_orca_worktree: bool,
+    /// Claude Desktop's own id for it (`local_…`), when Desktop runs it.
+    pub desktop_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,11 +142,14 @@ struct Scanner {
     projects: project::Resolver,
     /// Orca panes by process; a process never moves between panes.
     panes: HashMap<i32, Option<launch::OrcaPane>>,
+    places: launch::Places,
+    home: PathBuf,
 }
 
 impl Scanner {
     fn scan(&mut self) -> Vec<Session> {
         let now = now_ms();
+        self.places.refresh(&self.home);
         let mut out: Vec<Session> = Vec::new();
         for entry in registry::live(&self.claude_dir.join("sessions")) {
             // One session can be resumed in two processes; the newest one wins.
@@ -194,6 +201,8 @@ impl Scanner {
                 started_at: facts.first_at,
                 state_since: facts.last_at,
                 host: None,
+                in_orca_worktree: self.places.in_orca(&cwd),
+                desktop_id: self.places.desktop_id(&id),
                 cwd,
                 id,
             });
@@ -265,6 +274,8 @@ impl Scanner {
                 job: e.job_id.clone().filter(|_| e.kind.as_deref() == Some("bg")),
                 orca: self.panes.entry(e.pid).or_insert_with(|| launch::orca_pane(e.pid)).clone(),
             }),
+            in_orca_worktree: self.places.in_orca(&e.cwd),
+            desktop_id: self.places.desktop_id(&id),
             id,
         }
     }
@@ -309,8 +320,10 @@ impl Watcher {
                 let mut scanner = Scanner {
                     claude_dir,
                     transcripts: HashMap::new(),
-                    projects: project::Resolver::new(home),
+                    projects: project::Resolver::new(home.clone()),
                     panes: HashMap::new(),
+                    places: launch::Places::default(),
+                    home,
                 };
                 while tx.send(scanner.scan()).is_ok() {
                     wake();

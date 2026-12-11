@@ -1,9 +1,128 @@
-//! Opening a session somewhere you can type into it: its Orca tab, or a
-//! Terminal window.
+//! Opening a session somewhere you can type into it: its Orca tab, Claude
+//! Desktop, or a Terminal window.
 
 use super::{Session, State};
 use anyhow::{Context, Result, bail};
-use std::{path::{Path, PathBuf}, process::Command};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+/// What the other apps know about sessions, looked up now and then rather
+/// than on every scan: the folders Orca manages, and the sessions Claude
+/// Desktop owns.
+#[derive(Default)]
+pub struct Places {
+    orca_roots: Vec<PathBuf>,
+    /// Claude Desktop's `local_…` id, by the CLI session id it runs.
+    desktop: HashMap<String, String>,
+    checked: Option<Instant>,
+}
+
+impl Places {
+    const EVERY: Duration = Duration::from_secs(20);
+
+    pub fn refresh(&mut self, home: &Path) {
+        if self.checked.is_some_and(|t| t.elapsed() < Self::EVERY) {
+            return;
+        }
+        self.checked = Some(Instant::now());
+        // Keep the last good answer when Orca is closed or slow.
+        if let Some(roots) = orca_worktrees() {
+            self.orca_roots = roots;
+        }
+        self.desktop = desktop_sessions(&home.join("Library/Application Support/Claude/claude-code-sessions"));
+    }
+
+    /// The folder lies inside a worktree Orca manages, so Orca can open a tab there.
+    pub fn in_orca(&self, cwd: &str) -> bool {
+        !cwd.is_empty() && self.orca_roots.iter().any(|root| Path::new(cwd).starts_with(root))
+    }
+
+    pub fn desktop_id(&self, cli_session: &str) -> Option<String> {
+        self.desktop.get(cli_session).cloned()
+    }
+}
+
+/// Paths of Orca's worktrees, or `None` when Orca would not say.
+fn orca_worktrees() -> Option<Vec<PathBuf>> {
+    let out = run_briefly(Command::new(orca_cli()?).args(["worktree", "list", "--json"]), Duration::from_secs(3))?;
+    let list: serde_json::Value = serde_json::from_slice(&out).ok()?;
+    let worktrees = list["result"]["worktrees"].as_array()?;
+    Some(
+        worktrees
+            .iter()
+            .filter(|w| w["isArchived"] != true)
+            .filter_map(|w| w["path"].as_str())
+            .map(PathBuf::from)
+            .collect(),
+    )
+}
+
+/// Runs a command for its output, giving up after `limit` so a wedged app
+/// cannot stall the scanner.
+fn run_briefly(cmd: &mut Command, limit: Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        stdout.read_to_end(&mut buf).map(|_| buf)
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait().ok()? {
+            Some(status) if status.success() => return reader.join().ok()?.ok(),
+            Some(_) => return None,
+            None if start.elapsed() > limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+}
+
+/// Claude Desktop keeps one record per session, at
+/// `<account>/<org>/local_<id>.json`, naming every CLI session it has run.
+fn desktop_sessions(dir: &Path) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let records = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|account| std::fs::read_dir(account.path()).into_iter().flatten().flatten())
+        .flat_map(|org| std::fs::read_dir(org.path()).into_iter().flatten().flatten())
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("local_")));
+    for path in records {
+        let Some(record) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
+        let Some(local) = record["sessionId"].as_str().filter(|id| is_desktop_id(id)) else { continue };
+        let previous = record["previousCliSessionIds"].as_array().into_iter().flatten();
+        for cli in std::iter::once(&record["cliSessionId"]).chain(previous).filter_map(|v| v.as_str()) {
+            out.insert(cli.to_owned(), local.to_owned());
+        }
+    }
+    out
+}
+
+/// The shapes Claude Desktop's deep links accept; anything else is refused there.
+fn is_desktop_id(id: &str) -> bool {
+    id.strip_prefix("local_").is_some_and(|r| (1..=64).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+fn is_uuid(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn claude_app() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Applications/Claude.app"));
+    [PathBuf::from("/Applications/Claude.app")].into_iter().chain(home).find(|p| p.is_dir())
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OrcaPane {
@@ -75,10 +194,34 @@ pub fn orca_action(s: &Session) -> Option<&'static str> {
     orca_cli()?;
     match s.host.as_ref().and_then(|h| h.orca.as_ref()) {
         Some(_) => Some("Open in Orca"),
-        // A closed session can be picked up again in its own worktree.
-        None if s.state == State::Ended => Some("Resume in Orca"),
+        // A closed session can be picked up again, if Orca manages its folder.
+        None if s.state == State::Ended && s.in_orca_worktree => Some("Resume in Orca"),
         None => None,
     }
+}
+
+/// Label and explanation for the Claude Desktop button, if it has one.
+pub fn claude_action(s: &Session) -> Option<(&'static str, &'static str)> {
+    claude_app()?;
+    if s.desktop_id.is_some() {
+        return Some(("Open in Claude", "Shows it in Claude Desktop, where it was started."));
+    }
+    // A live terminal session would end up running twice, so only closed ones move over.
+    (s.host.is_none() && is_uuid(&s.id)).then_some(("Resume in Claude", "Brings it into Claude Desktop and carries on there."))
+}
+
+pub fn open_in_claude(s: &Session) -> Result<&'static str> {
+    claude_app().context("Claude Desktop is not installed")?;
+    let (url, said) = match &s.desktop_id {
+        Some(local) if is_desktop_id(local) => (format!("claude://code/continue?session={local}"), "Opened it in Claude."),
+        Some(_) => bail!("Claude Desktop's id for it looks wrong"),
+        None if s.host.is_none() && is_uuid(&s.id) => (format!("claude://resume?session={}", s.id), "Resuming it in Claude."),
+        None => bail!("it is running outside Claude Desktop"),
+    };
+    if !Command::new("open").arg(&url).status()?.success() {
+        bail!("Claude Desktop would not open");
+    }
+    Ok(said)
 }
 
 /// Label, and an explanation when it matters, for the Terminal button.
@@ -207,6 +350,53 @@ mod tests {
         assert!(text.ends_with("it's here|--resume demo-00\n"), "{text:?} {}", String::from_utf8_lossy(&out.stderr));
         assert!(!script.exists(), "the script removes itself");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn orca_resume_needs_a_folder_orca_manages() {
+        let mut s = session(None);
+        s.state = State::Ended;
+        s.in_orca_worktree = false;
+        let places = Places { orca_roots: vec!["/h/orca/terrier".into()], ..Places::default() };
+        assert!(places.in_orca("/h/orca/terrier/src"));
+        assert!(!places.in_orca("/h/orca/terrier-old"), "a sibling with the same prefix is not inside");
+        assert!(!places.in_orca(""));
+        if orca_cli().is_some() {
+            assert_eq!(orca_action(&s), None);
+            s.in_orca_worktree = true;
+            assert_eq!(orca_action(&s), Some("Resume in Orca"));
+        }
+    }
+
+    #[test]
+    fn desktop_records_map_every_cli_id_to_the_desktop_session() {
+        let dir = std::env::temp_dir().join(format!("cs-desktop-{}", std::process::id()));
+        let org = dir.join("acct/org");
+        std::fs::create_dir_all(&org).unwrap();
+        std::fs::write(org.join("local_abc-1.json"), r#"{"sessionId":"local_abc-1","cliSessionId":"new","previousCliSessionIds":["old"]}"#).unwrap();
+        std::fs::write(org.join("local_bad.json"), r#"{"sessionId":"local_x?y","cliSessionId":"evil"}"#).unwrap();
+        std::fs::write(org.join("notes.json"), r#"{"sessionId":"local_z","cliSessionId":"skip"}"#).unwrap();
+        let map = desktop_sessions(&dir);
+        assert_eq!(map.get("new").map(String::as_str), Some("local_abc-1"));
+        assert_eq!(map.get("old").map(String::as_str), Some("local_abc-1"));
+        assert_eq!(map.len(), 2, "{map:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_closed_terminal_sessions_move_into_claude() {
+        if claude_app().is_none() {
+            return;
+        }
+        let uuid = "af428613-0d9f-481f-a036-dd0a299e02df";
+        let mut s = session(None);
+        s.id = uuid.into();
+        assert_eq!(claude_action(&s).map(|a| a.0), Some("Resume in Claude"));
+        s.host = Some(Host { pid: 1, job: None, orca: None });
+        assert_eq!(claude_action(&s), None, "a live terminal session is not copied");
+        s.desktop_id = Some("local_8d48".into());
+        assert_eq!(claude_action(&s).map(|a| a.0), Some("Open in Claude"));
+        assert!(is_uuid(uuid) && !is_uuid("demo-00") && !is_uuid("af428613-0d9f-481f-a036-dd0a299e02dz"));
     }
 
     #[test]

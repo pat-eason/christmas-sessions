@@ -53,6 +53,8 @@ pub fn demo_sessions() -> Vec<Session> {
                 started_at: now - (i + 1) * 1_900_000,
                 state_since: now - (i * 97_000) % 2_400_000,
                 host: None,
+                in_orca_worktree: false,
+                desktop_id: None,
             }
         })
         .collect()

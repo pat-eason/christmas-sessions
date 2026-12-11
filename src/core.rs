@@ -338,6 +338,7 @@ impl Core {
             let done = match place {
                 Where::Orca => launch::open_in_orca(&s),
                 Where::Terminal => launch::open_in_terminal(&s),
+                Where::Claude => launch::open_in_claude(&s),
             };
             let _ = tx.send(done.map(str::to_owned).unwrap_or_else(|e| format!("Could not open it: {e:#}.")));
         });
@@ -882,6 +883,7 @@ impl Core {
 pub enum Where {
     Orca,
     Terminal,
+    Claude,
 }
 
 pub struct Drawn {

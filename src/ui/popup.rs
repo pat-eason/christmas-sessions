@@ -32,6 +32,11 @@ pub fn show(ctx: &Context, core: &mut Core) {
                     {
                         core.open_session(s.clone(), Where::Orca);
                     }
+                    if let Some((label, why)) = launch::claude_action(&s)
+                        && ui.button(label).on_hover_text(why).clicked()
+                    {
+                        core.open_session(s.clone(), Where::Claude);
+                    }
                     let (label, why) = launch::terminal_action(&s);
                     let b = ui.button(label);
                     let b = match why { Some(w) => b.on_hover_text(w), None => b };
