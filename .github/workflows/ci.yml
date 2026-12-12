@@ -39,6 +39,10 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write
+    env:
+      # Secrets are not allowed in step `if:` expressions, so surface their presence here.
+      # Same secret names as the farthing repo (Tauri's convention).
+      HAS_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
     concurrency:
       group: release
       cancel-in-progress: false
@@ -51,6 +55,21 @@ jobs:
 
       - name: Bundle the app
         run: ./scripts/bundle.sh
+
+      # Runs only once the signing secrets are set (see scripts/notarize.sh); notarizes
+      # too when APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID are set. Without them the
+      # release is ad-hoc signed and macOS blocks it on first launch.
+      - name: Sign and notarize
+        id: notarize
+        if: env.HAS_SIGNING == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: ./scripts/notarize.sh | tee "$RUNNER_TEMP/notarize.log" && tail -1 "$RUNNER_TEMP/notarize.log" >> "$GITHUB_OUTPUT"
 
       - name: Package
         id: package
@@ -71,6 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.package.outputs.tag }}
           ZIP: ${{ steps.package.outputs.zip }}
+          NOTARIZED: ${{ steps.notarize.outputs.notarized }}
         run: |
           short_sha=${GITHUB_SHA::7}
           notes=$(cat <<EOF
@@ -79,12 +99,24 @@ jobs:
           Download \`${ZIP}\`, unzip it, and move **Christmas Sessions.app** into Applications.
           Requires a Mac with Apple silicon running macOS 13 or newer.
 
-          The app is not notarized, so macOS blocks it on first launch. Either right-click it and
-          choose **Open**, or run:
-
-              xattr -dr com.apple.quarantine "/Applications/Christmas Sessions.app"
           EOF
           )
+          if [ "$NOTARIZED" != "true" ]; then
+            notes+=$(cat <<EOF
+
+
+          **This build is not notarized**, so macOS refuses to open it the first time. To open it anyway:
+
+          - **macOS 15 or later:** try to open the app, dismiss the warning, then go to
+            **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
+            Christmas Sessions.
+          - **macOS 13 or 14:** right-click the app, choose **Open**, then **Open** again.
+          - **Or, on any version**, run this in Terminal:
+
+                xattr -dr com.apple.quarantine "/Applications/Christmas Sessions.app"
+          EOF
+          )
+          fi
           gh release create "$TAG" "$ZIP" "$ZIP.sha256" \
             --target "$GITHUB_SHA" \
             --title "Christmas Sessions ${TAG}" \
