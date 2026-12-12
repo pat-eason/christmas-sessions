@@ -62,10 +62,12 @@ auth=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM
 ditto -c -k --keepParent "$app" "$work/upload.zip"
 result=$(xcrun notarytool submit "$work/upload.zip" "${auth[@]}" --wait --timeout 30m --output-format json) || true
 echo "$result"
-status=$(echo "$result" | plutil -extract status raw - 2>/dev/null || true)
+# plutil prints its errors to stdout, so only keep its output when it succeeds.
+field() { echo "$result" | plutil -extract "$1" raw - 2>/dev/null || echo ""; }
+status=$(field status)
 if [ "$status" != "Accepted" ]; then
-  id=$(echo "$result" | plutil -extract id raw - 2>/dev/null || true)
-  [ -n "$id" ] && xcrun notarytool log "$id" "${auth[@]}" || true
+  id=$(field id)
+  if [ -n "$id" ]; then xcrun notarytool log "$id" "${auth[@]}" || true; fi
   echo "Notarization failed: ${status:-no status}" >&2
   exit 1
 fi
