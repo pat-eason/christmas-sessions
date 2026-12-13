@@ -2,7 +2,7 @@
 //!
 //! Frame graph: G-buffer → probes → lighting + reflections → temporal and
 //! wavelet filters → composite (fire, glass, air) → temporal AA → snowfall →
-//! depth of field and bokeh → bloom → grade.
+//! depth of field and bokeh → bulb glow → bloom → grade.
 
 mod bake;
 mod gpu;
@@ -97,6 +97,7 @@ struct Pipes {
     particles: wgpu::RenderPipeline,
     dof: [wgpu::ComputePipeline; 3],
     bokeh: wgpu::RenderPipeline,
+    glow: wgpu::RenderPipeline,
     bloom_down: wgpu::ComputePipeline,
     bloom_up: wgpu::ComputePipeline,
     exposure: wgpu::ComputePipeline,
@@ -459,6 +460,13 @@ impl Renderer {
             r.set_bind_group(0, &t.g_bokeh[i], &[]);
             r.draw(0..4, 0..f.slots.len() as u32);
         }
+        if f.eye.is_none() {
+            // Every bulb scatters a soft halo of its own colour into the lens.
+            let mut r = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("glow"), color_attachments: &[load(if blurred { &t.dof_out } else { &t.scene })], ..Default::default() });
+            r.set_pipeline(&p.glow);
+            r.set_bind_group(0, &t.g_bokeh[i], &[]);
+            r.draw(0..4, 0..f.slots.len() as u32);
+        }
         let src = blurred as usize;
         for (k, (g, s)) in t.g_bloom_down.iter().enumerate() {
             let g = if k == 0 { &t.g_bloom_first[src] } else { g };
@@ -678,6 +686,7 @@ fn pipelines(dev: &wgpu::Device, l: &Layouts) -> Pipes {
         particles: raster(dev, &l.particles, RasterDesc { name: "particles", vs: "vs", fs: "fs", formats: &[HDR], blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), strip: true }, false),
         dof: ["prefilter", "gather", "merge"].map(|e| c("dof", e, &[&l.dof])),
         bokeh: raster(dev, &l.bokeh, RasterDesc { name: "bokeh", vs: "vs", fs: "fs", formats: &[HDR], blend: Some(wgpu::BlendState { color: add, alpha: add }), strip: true }, false),
+        glow: raster(dev, &l.bokeh, RasterDesc { name: "bokeh", vs: "glow_vs", fs: "glow_fs", formats: &[HDR], blend: Some(wgpu::BlendState { color: add, alpha: add }), strip: true }, false),
         bloom_down: c("bloom", "down", &[&l.bloom]),
         bloom_up: c("bloom", "up", &[&l.bloom]),
         exposure: c("exposure", "main", &[&l.exposure]),

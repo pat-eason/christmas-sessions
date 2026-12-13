@@ -35,7 +35,11 @@ fn agx(v0: vec3f) -> vec3f { // Troy Sobotka's AgX, polynomial fit by Benjamin W
 
     // Behind a menu, the lower screen melts into the blurred bloom chain.
     let veil = g.misc.y * smoothstep(0.25, 1.0, v.uv.y + r2 * 0.6);
-    c = mix(c, textureSampleLevel(t_bloom, s_lin, v.uv, 0.0).rgb, mix(0.065, 0.92, veil));
+    let bl = textureSampleLevel(t_bloom, s_lin, v.uv, 0.0).rgb;
+    // Glare: where light from something brighter spills over darker
+    // surroundings, it adds; elsewhere the lens only softens a touch.
+    c += max(bl - c, vec3f(0.0)) * 0.28 * (1.0 - veil);
+    c = mix(c, bl, mix(0.08, 0.92, veil));
     c *= ev.x * exp2(g.post.x);
     c *= 1.0 - smoothstep(0.10, 0.75, r2 * 1.35) * g.misc.z * 0.9;
     // Meet firelight halfway, as a camera's white balance would.

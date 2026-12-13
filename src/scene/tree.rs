@@ -16,6 +16,9 @@ pub const CROWN_Y: f32 = 2.30;
 pub const MAX_RADIUS: f32 = 0.92;
 pub const BULB_COUNT: usize = 440;
 pub const TWIG_KINDS: usize = 3;
+/// Sprigs packed inside the canopy, behind the outer boughs. They fill the
+/// gaps a real tree never shows, so the inside reads as deep, shadowed green.
+pub const FILL_COUNT: usize = 7200;
 
 /// Radius of the foliage silhouette at height `y`.
 pub fn radius_at(y: f32) -> f32 {
@@ -40,6 +43,8 @@ pub struct Site {
 pub struct Tree {
     pub wood: Mesh,
     pub twigs: Vec<Twig>,
+    /// Lighter sprigs deep in the canopy; see [`FILL_COUNT`].
+    pub fill: Vec<Twig>,
     /// Ends of the main boughs, where ornaments hang.
     pub tips: Vec<Site>,
 }
@@ -124,7 +129,31 @@ pub fn grow() -> Tree {
     for k in 0..7 {
         place(&mut twigs, &mut r, vec3(0., CROWN_Y - 0.28 + k as f32 * 0.036, 0.), Vec3::Y, 1.0, 0.75);
     }
-    Tree { wood, twigs, tips }
+    let fill = fill(&mut Rng::new(777));
+    Tree { wood, twigs, fill, tips }
+}
+
+/// Scatters sprigs through the inner shell of the cone, evenly by volume.
+fn fill(r: &mut Rng) -> Vec<Twig> {
+    let mut out = Vec::with_capacity(FILL_COUNT);
+    while out.len() < FILL_COUNT {
+        let y = r.range(SKIRT_Y + 0.02, CROWN_Y - 0.16);
+        let rad = radius_at(y);
+        if r.f() > (rad / MAX_RADIUS).powi(2) {
+            continue;
+        }
+        let a = r.f() * TAU;
+        let out_dir = vec3(a.cos(), 0.0, a.sin());
+        let side = vec3(-out_dir.z, 0.0, out_dir.x);
+        // Mostly the band just under the outer needles, thinning towards the trunk.
+        let k = r.range(0.0, 1.0).powf(0.6);
+        let reach = rad * (0.30 + 0.58 * k);
+        let p = out_dir * reach + Vec3::Y * (y + r.pm(0.02));
+        let dir = (out_dir * 0.85 + Vec3::Y * r.range(-0.05, 0.45) + side * r.pm(0.6)).normalize();
+        let size = r.range(0.9, 1.25);
+        place(&mut out, r, p, dir, 0.32 + 0.38 * k, size);
+    }
+    out
 }
 
 /// Foliage near the trunk is older and darker.
@@ -146,6 +175,16 @@ fn place(out: &mut Vec<Twig>, r: &mut Rng, p: Vec3, dir: Vec3, shade: f32, size:
 /// One sprig of needles along +X. `coarse` builds the stand-in used by rays:
 /// fewer, wider needles with the same overall coverage.
 pub fn twig(kind: usize, coarse: bool) -> Mesh {
+    if coarse { needles(kind, 11, 0.0105, true) } else { needles(kind, 150, 0.00125, false) }
+}
+
+/// The same sprig with fewer, single-triangle needles, for the inner fill
+/// that is only ever seen through gaps and in shadow.
+pub fn twig_fill(kind: usize) -> Mesh {
+    needles(kind, 56, 0.0034, true)
+}
+
+fn needles(kind: usize, n: usize, width: f32, coarse: bool) -> Mesh {
     let mut m = Mesh::new();
     let mut r = Rng::new(900 + kind as u64);
     let len = 0.115;
@@ -154,7 +193,6 @@ pub fn twig(kind: usize, coarse: bool) -> Mesh {
         m.rod(Vec3::ZERO, vec3(len, 0.0, 0.0), 0.0016, 4);
     }
     m.mat(Mat::Needle);
-    let n = if coarse { 11 } else { 150 };
     for i in 0..n {
         let t = (i as f32 + r.f()) / n as f32;
         // Needles sweep to the sides and up, few point straight down.
@@ -162,9 +200,9 @@ pub fn twig(kind: usize, coarse: bool) -> Mesh {
         let radial = vec3(0.0, a.sin(), a.cos());
         let lean = 0.55 + 0.55 * t;
         let dir = (radial + Vec3::X * lean).normalize();
-        let l = r.range(0.017, 0.025) * (1.0 - 0.25 * t) * if coarse { 1.1 } else { 1.0 };
+        let l = r.range(0.017, 0.025) * (1.0 - 0.25 * t) * if n <= 11 { 1.1 } else { 1.0 };
         let p = vec3(t * len, 0.0, 0.0);
-        let w = dir.cross(radial).normalize_or(Vec3::Z) * if coarse { 0.0105 } else { 0.00125 };
+        let w = dir.cross(radial).normalize_or(Vec3::Z) * width;
         let mid = p + dir * l * 0.45;
         let tip = p + dir * l + vec3(0.0, -0.0012, 0.0);
         let fresh = 0.72 + 0.65 * t * r.f() + r.pm(0.14);
@@ -191,7 +229,7 @@ pub fn twig(kind: usize, coarse: bool) -> Mesh {
 pub fn ray_proxy(tree: &Tree) -> Mesh {
     let kinds: Vec<Mesh> = (0..TWIG_KINDS).map(|k| twig(k, true)).collect();
     let mut m = Mesh::new();
-    for t in &tree.twigs {
+    for t in tree.twigs.iter().chain(&tree.fill) {
         let from = m.verts.len();
         m.append(&kinds[t.kind], t.xf);
         for v in &mut m.verts[from..] {

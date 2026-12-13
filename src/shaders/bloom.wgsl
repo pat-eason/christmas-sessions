@@ -12,8 +12,10 @@ fn down(@builtin(global_invocation_id) id: vec3u) {
     let K = array<vec3f, 13>(vec3f(0., 0., .125), vec3f(-1., -1., .125), vec3f(1., -1., .125), vec3f(-1., 1., .125), vec3f(1., 1., .125),
         vec3f(-2., -2., .03125), vec3f(2., -2., .03125), vec3f(-2., 2., .03125), vec3f(2., 2., .03125), vec3f(0., -2., .0625), vec3f(-2., 0., .0625), vec3f(2., 0., .0625), vec3f(0., 2., .0625));
     for (var i = 0; i < 13; i++) {
-        let s = min(textureSampleLevel(src, s_lin, uv + K[i].xy * t, 0.0).rgb, vec3f(60.0));
-        let k = K[i].z / (1.0 + lum(s) * 0.04); c += s * k; w += k;
+        // Bulbs are only a few pixels wide: keep enough of their energy for the
+        // halo to carry, while still taming single-pixel sparkles.
+        let s = min(textureSampleLevel(src, s_lin, uv + K[i].xy * t, 0.0).rgb, vec3f(300.0));
+        let k = K[i].z / (1.0 + lum(s) * 0.012); c += s * k; w += k;
     }
     textureStore(dst, id.xy, vec4f(c / w, 1.0));
 }
@@ -28,5 +30,5 @@ fn up(@builtin(global_invocation_id) id: vec3u) { // `src` is this level, `below
         c += textureSampleLevel(below, s_lin, uv + vec2f(cos(a + PI * 0.25), sin(a + PI * 0.25)) * 1.414 * t, 0.0).rgb;
     }
     let mine = textureSampleLevel(src, s_lin, uv, 0.0).rgb;
-    textureStore(dst, id.xy, vec4f(mix(mine, c / 16.0, 0.58), 1.0));
+    textureStore(dst, id.xy, vec4f(mix(mine, c / 16.0, 0.74), 1.0));
 }

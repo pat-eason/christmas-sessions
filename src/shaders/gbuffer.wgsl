@@ -57,7 +57,10 @@ fn hand(p: vec2f, turn: f32, len: f32, w: f32) -> f32 {
     // Varnish and clear-coat narrow the highlight without touching the diffuse.
     rough = mix(rough, 0.12 + 0.25 * rough, min(m.b.w, 1.0) * select(1.0, 0.0, metal > 0.9 || cls == CL_BULB));
     if (cls == CL_ORNAMENT) { rough = clamp(tex.a * m.a.z, 0.045, 1.0); }
-    let e = emission(cls, m, inst, alb, nt.w, v.wp, abs(dot(n, view)));
+    var e = emission(cls, m, inst, alb, nt.w, v.wp, abs(dot(n, view)));
+    // Seen directly, a lit bulb is far brighter than anything it lights: the
+    // camera blows it out and the excess spills into bloom, as in a photo.
+    if (cls == CL_BULB) { e *= BULB_SEEN; }
     var o: GOut;
     o.albedo = vec4f(sqrt(sat3(alb)), v.col.a * mix(1.0, nt.z, min(m.b.x, 1.0)));
     o.normal = vec4f(oct_enc(n), rough, metal);

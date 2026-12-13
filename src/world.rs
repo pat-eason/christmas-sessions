@@ -31,6 +31,7 @@ pub struct Library {
     stand: usize,
     wood: usize,
     twigs: usize,
+    fill: usize,
     proxy: usize,
     wire: usize,
     bulb: usize,
@@ -115,6 +116,7 @@ impl Library {
             list.into_iter().map(|j| add(j)).collect::<Vec<_>>()[0]
         };
         let twigs = many(&mut add, (0..tree::TWIG_KINDS).map(|k| Box::new(move || tree::twig(k, false)) as Job).collect());
+        let fill = many(&mut add, (0..tree::TWIG_KINDS).map(|k| Box::new(move || tree::twig_fill(k)) as Job).collect());
         let bulb = many(&mut add, BulbKind::ALL.iter().map(|k| Box::new(move || tree::bulb(*k)) as Job).collect());
         let ornaments = many(&mut add, Ornament::ALL.iter().map(|k| Box::new(move || tree::ornament(*k)) as Job).collect());
         let garlands = many(&mut add, Garland::ALL.iter().map(|k| Box::new(move || tree::garland(*k).unwrap_or_default()) as Job).collect());
@@ -144,7 +146,7 @@ impl Library {
         let hang_order = hang_order(&tree.tips);
         let bulb_order = spread(&string.bulbs, 0.6);
         let sparks = meshes[items..items + ITEMS.len()].iter().map(find_sparks).collect();
-        Self { meshes, shell, hearth, exterior, stand, wood, twigs, proxy, wire, bulb, ornaments, garlands, toppers, items, hand, glasses, tree, bulbs: string.bulbs, hang_order, bulb_order, bounds, sparks }
+        Self { meshes, shell, hearth, exterior, stand, wood, twigs, fill, proxy, wire, bulb, ornaments, garlands, toppers, items, hand, glasses, tree, bulbs: string.bulbs, hang_order, bulb_order, bounds, sparks }
     }
 
     pub fn item_bounds(&self, item: usize) -> (Vec3, Vec3) {
@@ -654,6 +656,12 @@ pub fn instances(lib: &Library, decor: &Decor, lighting: &Lighting, sessions: &[
     out.push(Draw::new(lib.wire, base).mask(MASK_BULB));
     for t in &lib.tree.twigs {
         let mut d = Draw::new(lib.twigs + t.kind, base * t.xf);
+        d.traced = false;
+        d.tint[3] = t.shade;
+        out.push(d);
+    }
+    for t in &lib.tree.fill {
+        let mut d = Draw::new(lib.fill + t.kind, base * t.xf);
         d.traced = false;
         d.tint[3] = t.shade;
         out.push(d);
