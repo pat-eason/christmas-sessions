@@ -105,6 +105,7 @@ fn surf_at(h: Hit, ro: vec3f, rd: vec3f) -> Surf {
 
 const BULB_GLOW = 5.5;  // radiance of a lit bulb
 const BULB_POWER = 0.011; // radiant intensity of the same bulb
+const BULB_SEEN = 2.6;  // extra brightness of a bulb seen by the camera
 fn slot_power(s: Slot) -> vec3f { return s.col.rgb * s.col.w * BULB_POWER; }
 // What a ray sees: rgb excludes the fire, a is the unit-fire response, e is
 // light emitted by the surface itself.
@@ -302,6 +303,38 @@ fn bulb_light(p: vec3f, n: vec3f, wrap: f32) -> vec3f {
         e += slot_power(s) * w * sat((dot(n, d) / max(dd, 0.001) + wrap) / (1.0 + wrap)) / (dd * dd + 0.0009);
     }
     return e;
+}
+
+// The same glow on needles, with what makes a lit tree look deep: light that
+// passes through needles between the bulb and the eye, and waxy glints.
+struct Glow { diff: vec3f, spec: vec3f }
+fn bulb_glow(p: vec3f, n: vec3f, v: vec3f) -> Glow {
+    var o: Glow; o.diff = vec3f(0.0); o.spec = vec3f(0.0);
+    let q = (p - g.tree.xyz - TREE_LO) / (TREE_HI - TREE_LO);
+    if (any(q < vec3f(0.0)) || any(q >= vec3f(1.0))) { return o; }
+    let c = vec3u(q * GRID_N);
+    let base = (c.x + c.y * u32(GRID_N.x) + c.z * u32(GRID_N.x * GRID_N.y)) * GRID_K;
+    for (var k = 0u; k < GRID_K; k++) {
+        let id = bulb_grid[base + k]; if (id == 0u) { break; }
+        let s = slots[id - 1u]; let d = s.pos.xyz - p; let dd = length(d);
+        let w = bulb_near(dd); if (w <= 0.0) { continue; }
+        let l = d / max(dd, 0.001);
+        let e = slot_power(s) * w / (dd * dd + 0.0009);
+        let wrap = sat((dot(n, l) + 0.6) / 1.6);
+        // Through the needle towards the camera: the green glow round a bulb.
+        let through = pow(sat(dot(l, v)), 2.0) * 0.7;
+        o.diff += e * (wrap + through);
+        let h = normalize(l - v);
+        o.spec += e * pow(sat(dot(n, h)), 36.0) * 0.16;
+    }
+    return o;
+}
+// Depth below the outer surface of the foliage cone, in metres.
+fn canopy_depth(p: vec3f) -> f32 {
+    let q = p - g.tree.xyz;
+    let t = sat((q.y - 0.40) / 1.90);
+    let r = max(0.92 * pow(1.0 - t, 0.92) * (min(t / 0.05, 1.0) * 0.12 + 0.88), 0.03);
+    return max(r - length(q.xz), 0.0);
 }
 
 // ---------------------------------------------------------------- G-buffer

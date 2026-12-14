@@ -67,13 +67,24 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         if (cls == CL_EXTERIOR) { c = exterior(wp, n, alb, v, z); }
         else if (cls == CL_FOLIAGE) {
             let sh = sh_at(wp);
+            // Light from the room only reaches so far into the boughs; deep
+            // inside, needles see little but each other and the bulbs.
+            let depth = canopy_depth(wp);
+            let occ = mix(0.16, 1.0, exp(-depth * 8.0));
+            // Real needles drift between blue-green and yellow-green.
+            let hv = vnoise(wp * 11.0) * 0.7 + vnoise(wp * 37.0) * 0.3;
+            let tint = mix(vec3f(0.86, 1.0, 1.12), vec3f(1.14, 1.04, 0.80), hv);
+            let a2 = alb * tint;
             // Needles scatter light through as well as back.
-            var e = fold_fire(sh_irradiance(sh, n) * 0.72 + sh_irradiance(sh, -n) * 0.28);
-            e += bulb_light(wp, n, 0.55) * 1.15;
-            c = alb * e / PI * ao;
+            var e = fold_fire(sh_irradiance(sh, n) * 0.72 + sh_irradiance(sh, -n) * 0.28) * occ;
+            let bg = bulb_glow(wp, n, v);
+            // Light passing through a needle leaves yellow-green.
+            e += bg.diff * 1.35 * mix(vec3f(1.0), vec3f(1.05, 1.1, 0.75), 0.3);
+            c = a2 * e / PI * ao;
             let r = reflect(v, n);
             let f = 0.04 + 0.3 * pow(1.0 - nv, 5.0);
-            c += fold_fire(sh_radiance(sh, r)) * f * 0.20;
+            c += fold_fire(sh_radiance(sh, r)) * f * 0.20 * occ;
+            c += bg.spec * (0.5 + 0.5 * ao);
             c += ge.rgb;
         } else {
             let irr = textureLoad(t_irr, px, 0);
